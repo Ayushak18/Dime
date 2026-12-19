@@ -81,10 +81,29 @@ A ready-to-import Postman collection is at [`postman/Dime.postman_collection.jso
 
 ## Roadmap
 
-1. **Live dashboard** — DB-backed stocks (done) → auth (done) → market simulator → WebSocket price feed → Redis pub/sub → frontend → deploy
+1. **Live dashboard** — DB-backed stocks (done) → auth (done) → market simulator → testing and CI/CD (Phase 3.5) → WebSocket price feed → Redis pub/sub → frontend with Storybook → deploy
 2. **Paper trading** — orders, holdings, P&L, an in-memory matching engine
 3. **Kafka + alerts** — event-driven fan-out once there are real producers/consumers
-4. **Proof** — load testing, metrics, CI, a full architecture write-up
+4. **Proof** — load testing, metrics, a full architecture write-up
+
+### Phase 3.5 — Testing and CI/CD
+
+After the simulator is complete and before WebSockets, work through this checklist.
+
+- [ ] Set up Vitest, Supertest and an isolated PostgreSQL database with Testcontainers.
+- [ ] Write and run tests for existing auth flows, stock data and simulator behaviour. Fix regressions and record baseline coverage.
+- [ ] Run lint, type checks, tests, coverage reports and builds in GitHub Actions on every push and pull request. Show failures on the PR and require passing checks before merging into `main`.
+- [ ] Set up continuous delivery by packaging successful builds from `main`. Connect deployment when hosting is ready and verify each release with a health check.
+- [ ] Verify the pipeline on a test branch by introducing a failing test, confirming it blocks merging, then fixing it and checking the successful run.
+
+From this phase onward, include relevant tests with every feature and a regression test with each bug fix. Add component and browser tests as the dashboard takes shape.
+
+### Phase 5 — Dashboard and Storybook
+
+- [ ] **5.1** Set up Storybook in `apps/web` with the dashboard’s shared styles, typography and colours.
+- [ ] **5.2** Build stock cards, charts, the watchlist and the connection indicator in isolation. Use fixed sample data to preview rising and falling prices, loading, empty, error and offline states.
+- [ ] **5.3** Connect the dashboard to the API and WebSocket feed. Keep stories independent of the running backend.
+- [ ] **5.4** Run Storybook builds and visual regression checks in CI. Add Playwright tests for key dashboard flows.
 
 ## License
 
