@@ -66,6 +66,25 @@ npm run dev
 
 API runs on `http://localhost:4000`, web on `http://localhost:3000`.
 
+## API tests
+
+Start Docker, then run these commands from the repository root. The first two commands prepare a fresh checkout.
+
+```bash
+npm ci --prefix apps/api
+npm run db:generate --prefix apps/api
+npm test
+npm run test:coverage
+```
+
+Vitest and Supertest exercise the Express app directly. Testcontainers starts a disposable PostgreSQL 16 database, applies the Prisma migrations and removes the container after the suite. You can leave the development server and Compose database stopped.
+
+- Run price calculation tests without Docker with `npm run test:unit --prefix apps/api`.
+- Type-check the API and tests with `npm run test:types --prefix apps/api`.
+- Open `apps/api/coverage/index.html` after a coverage run. Coverage excludes generated Prisma code and `server.ts`. Tests invoke simulator ticks directly, so they do not exercise the timer.
+
+Initial API coverage baseline (17 tests) — 97.18% lines, 86.66% branches, 100% functions.
+
 ## API
 
 | Method | Route | Description |
@@ -90,8 +109,8 @@ A ready-to-import Postman collection is at [`postman/Dime.postman_collection.jso
 
 After the simulator is complete and before WebSockets, work through this checklist.
 
-- [ ] Set up Vitest, Supertest and an isolated PostgreSQL database with Testcontainers.
-- [ ] Write and run tests for existing auth flows, stock data and simulator behaviour. Fix regressions and record baseline coverage.
+- [x] Set up Vitest, Supertest and an isolated PostgreSQL database with Testcontainers.
+- [x] Write and run tests for existing auth flows, stock data and simulator behaviour. Fix regressions and record baseline coverage.
 - [ ] Run lint, type checks, tests, coverage reports and builds in GitHub Actions on every push and pull request. Show failures on the PR and require passing checks before merging into `main`.
 - [ ] Set up continuous delivery by packaging successful builds from `main`. Connect deployment when hosting is ready and verify each release with a health check.
 - [ ] Verify the pipeline on a test branch by introducing a failing test, confirming it blocks merging, then fixing it and checking the successful run.

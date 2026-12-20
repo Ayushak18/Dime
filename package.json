@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently \"npm run dev --prefix apps/api\" \"npm run dev --prefix apps/web\""
+    "dev": "concurrently \"npm run dev --prefix apps/api\" \"npm run dev --prefix apps/web\"",
+    "test": "npm test --prefix apps/api",
+    "test:coverage": "npm run test:coverage --prefix apps/api"
   },
   "license": "ISC",
   "devDependencies": {
