@@ -104,6 +104,97 @@
       "response": []
     },
     {
+      "name": "Market Simulator",
+      "description": "Get Current Mode is public. Run Login before Set Market Mode. Changes affect all users on this server. Compare List Stocks every 3 seconds and set the mode back to normal when finished. Price changes persist.",
+      "item": [
+        {
+          "name": "Get Current Mode",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/simulator/mode",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "simulator",
+                "mode"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Get Current Mode\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.mode).to.be.oneOf([\"normal\", \"high-volatility\", \"crash\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set Market Mode",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"normal\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/simulator/mode",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "simulator",
+                "mode"
+              ]
+            },
+            "description": "Edit mode in Body to normal, high-volatility or crash. Send invalid to test rejection (HTTP 400)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Set Market Mode\", function () {",
+                  "  const { mode } = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+                  "  if ([\"normal\", \"high-volatility\", \"crash\"].includes(mode)) {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().data.mode).to.equal(mode);",
+                  "  } else {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.json().status).to.equal(\"error\");",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Logout",
       "request": {
         "method": "POST",

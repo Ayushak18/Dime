@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import healthRouter from "./routes/health.routes.ts";
 import stocksRouter from "./routes/stock.routes.ts";
 import authRouter from "./routes/auth.routes.ts";
+import simulatorRouter from "./routes/simulator.routes.ts";
 
 const app = express();
 
@@ -19,5 +20,6 @@ app.use(cookieParser());
 app.use("/api/v1", healthRouter);
 app.use("/api/v1", stocksRouter);
 app.use("/api/v1", authRouter);
+app.use("/api/v1", simulatorRouter);
 
 export default app;
