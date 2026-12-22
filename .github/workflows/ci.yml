@@ -1,0 +1,78 @@
+name: Dime CI and delivery
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  verify:
+    name: Test and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            apps/web/package-lock.json
+
+      - name: Install dependencies and generate Prisma client
+        run: |
+          npm ci --prefix apps/api
+          npm ci --prefix apps/web
+          npm run db:generate --prefix apps/api
+
+      - name: Lint and type-check API
+        working-directory: apps/api
+        run: |
+          npm run lint
+          npm run test:types
+
+      - name: Test API with disposable PostgreSQL
+        working-directory: apps/api
+        run: npm run test:coverage
+
+      - name: Save coverage report
+        if: always() && hashFiles('apps/api/coverage/index.html') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-coverage
+          path: apps/api/coverage/
+          retention-days: 7
+
+      - name: Lint and type-check web
+        working-directory: apps/web
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Build API and standalone web server
+        env:
+          DIME_STANDALONE: "1"
+        run: |
+          npm run build --prefix apps/api
+          npm run build --prefix apps/web
+
+      - name: Package and smoke-test production builds
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash .github/package.sh
+
+      - name: Deliver verified builds
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dime-${{ github.sha }}
+          path: ${{ runner.temp }}/dime.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
