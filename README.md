@@ -85,6 +85,16 @@ Vitest and Supertest exercise the Express app directly. Testcontainers starts a 
 
 Initial API coverage baseline (17 tests) — 97.18% lines, 86.66% branches, 100% functions.
 
+## CI and delivery
+
+[GitHub Actions](.github/workflows/ci.yml) runs **Test and build** on pushes and pull requests. It installs locked dependencies, generates the Prisma client, lints and type-checks both apps, runs the API suite against disposable PostgreSQL and builds both apps. Download the HTML coverage report from the workflow run under **Artifacts** for seven days.
+
+Open a pull request when a branch is ready for review. The workflow has read-only repository permissions and never opens or merges a pull request. To block failing changes, require **Test and build** in the branch rules for `main`.
+
+After a successful push to `main`, the [packaging script](.github/package.sh) checks the compiled API health endpoint and the standalone web homepage before publishing `dime-<commit SHA>` as a workflow artifact for 14 days. A merge into `main` also triggers this step. No hosting target is configured.
+
+The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply runtime configuration separately. Apply migrations to the target database before starting the API. Run `node dist/server.js` from `api/` and `node server.js` from `web/`. The packaging check loads the API without starting its background simulator.
+
 ## API
 
 | Method | Route | Description |
@@ -111,8 +121,10 @@ After the simulator is complete and before WebSockets, work through this checkli
 
 - [x] Set up Vitest, Supertest and an isolated PostgreSQL database with Testcontainers.
 - [x] Write and run tests for existing auth flows, stock data and simulator behaviour. Fix regressions and record baseline coverage.
-- [ ] Run lint, type checks, tests, coverage reports and builds in GitHub Actions on every push and pull request. Show failures on the PR and require passing checks before merging into `main`.
-- [ ] Set up continuous delivery by packaging successful builds from `main`. Connect deployment when hosting is ready and verify each release with a health check.
+- [x] Configure lint, type checks, API tests, coverage and builds for pushes and pull requests.
+- [x] Package and smoke-test successful builds from `main` for continuous delivery.
+- [ ] Require the passing **Test and build** check before merging into `main`.
+- [ ] Connect deployment when hosting is ready and verify each release with a health check.
 - [ ] Verify the pipeline on a test branch by introducing a failing test, confirming it blocks merging, then fixing it and checking the successful run.
 
 From this phase onward, include relevant tests with every feature and a regression test with each bug fix. Add component and browser tests as the dashboard takes shape.
