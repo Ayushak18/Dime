@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { WebSocket } from "ws";
 import { execFileSync } from "node:child_process";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import jwt from "jsonwebtoken";
@@ -12,6 +15,7 @@ let simulator: typeof import("../src/services/simulator.service.ts");
 beforeAll(async () => {
   db = await new PostgreSqlContainer("postgres:16").withDatabase("dime_test").start();
   vi.stubEnv("DATABASE_URL", db.getConnectionUri());
+  vi.stubEnv("WEB_ORIGIN", "http://localhost:3000");
   execFileSync(process.execPath, [
     "node_modules/prisma/build/index.js", "migrate", "deploy", "--config", "prisma7.config.ts",
   ]);
@@ -170,7 +174,8 @@ it("keeps a rejected stock at its previous price while persisting other updates"
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
   try {
     simulator.setMode("crash");
-    await simulator.tick();
+    const quotes = await simulator.tick();
+    expect(quotes).toEqual([{ symbol: "B", price: 199, updatedAt: expect.any(Date) }]);
     expect(log).toHaveBeenCalledWith("Price update failed for A:", expect.anything());
     const stocks = await prisma.stock.findMany({ orderBy: { symbol: "asc" } });
     expect(stocks.map(stock => stock.priceCents)).toEqual([10000, 19900]);
@@ -178,5 +183,136 @@ it("keeps a rejected stock at its previous price while persisting other updates"
     random.mockRestore();
     log.mockRestore();
     await prisma.$executeRaw`ALTER TABLE "Stock" DROP CONSTRAINT freeze_a`;
+  }
+});
+
+async function startFeed() {
+  const { attachPriceFeed } = await import("../src/ws/price-feed.ts");
+  const server = createServer(app);
+  const feed = attachPriceFeed(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing test port");
+  return {
+    url: `ws://127.0.0.1:${address.port}/api/v1/ws`,
+    publish: feed.publish,
+    close() {
+      feed.close();
+      server.close();
+    },
+  };
+}
+
+async function readMessage(socket: WebSocket) {
+  const [data] = await once(socket, "message", { signal: AbortSignal.timeout(2000) });
+  return JSON.parse(data.toString());
+}
+
+it("rejects missing or invalid login cookies and unexpected browser origins", async () => {
+  const feed = await startFeed();
+  try {
+    for (const [cookie, origin, status] of [
+      ["", "http://localhost:3000", 401],
+      ["accessToken=bad", "http://localhost:3000", 401],
+      ["", "https://untrusted.example", 403],
+    ] as const) {
+      const socket = new WebSocket(feed.url, { headers: { cookie, origin } });
+      const [error] = await once(socket, "error");
+      expect(error.message).toContain(String(status));
+    }
+  } finally {
+    feed.close();
+  }
+});
+
+it("streams saved prices to each subscriber and honors unsubscribe on a live connection", async () => {
+  const { response } = await login();
+  const cookie = response.get("Set-Cookie")?.find(c => c.startsWith("accessToken="))?.split(";")[0];
+  if (!cookie) throw new Error("Missing login cookie");
+  await prisma.stock.createMany({ data: [
+    { symbol: "AAPL", name: "Apple", priceCents: 10000 },
+    { symbol: "MSFT", name: "Microsoft", priceCents: 20000 },
+  ] });
+  const feed = await startFeed();
+  const connect = () => new WebSocket(feed.url, { headers: { cookie, origin: "http://localhost:3000" } });
+  const first = connect();
+  const second = connect();
+  try {
+    await Promise.all([once(first, "open"), once(second, "open")]);
+    first.send("invalid");
+    expect(await readMessage(first)).toMatchObject({ type: "error" });
+    first.send(JSON.stringify({ type: "subscribe", symbols: ["AAPL", "AAPL"] }));
+    second.send(JSON.stringify({ type: "subscribe", symbols: ["MSFT"] }));
+    expect(await Promise.all([readMessage(first), readMessage(second)])).toEqual([
+      { type: "subscriptions", symbols: ["AAPL"] },
+      { type: "subscriptions", symbols: ["MSFT"] },
+    ]);
+
+    const quotes = await simulator.tick();
+    feed.publish(quotes);
+    const messages = await Promise.all([readMessage(first), readMessage(second)]);
+    for (const [index, symbol] of ["AAPL", "MSFT"].entries()) {
+      const row = await prisma.stock.findUniqueOrThrow({ where: { symbol } });
+      expect(messages[index]).toEqual({
+        type: "prices", data: [{ symbol, price: row.priceCents / 100, updatedAt: row.updatedAt.toISOString() }],
+      });
+    }
+
+    first.send(JSON.stringify({ type: "unsubscribe", symbols: ["AAPL"] }));
+    expect(await readMessage(first)).toEqual({ type: "subscriptions", symbols: [] });
+    feed.publish(quotes);
+    // The next frame must be the acknowledgement, with no pending price frame.
+    first.send(JSON.stringify({ type: "subscribe", symbols: ["MSFT"] }));
+    expect(await readMessage(first)).toEqual({ type: "subscriptions", symbols: ["MSFT"] });
+  } finally {
+    first.terminate();
+    second.terminate();
+    feed.close();
+  }
+});
+
+it("closes a live session when its access token expires", async () => {
+  const token = jwt.sign({ userId: "test" }, process.env.JWT_SECRET!, { expiresIn: 60 });
+  const feed = await startFeed();
+  const socket = new WebSocket(feed.url, { headers: { cookie: "accessToken=" + token } });
+  try {
+    await once(socket, "open");
+    const closed = once(socket, "close");
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    try {
+      feed.publish([]);
+    } finally {
+      now.mockRestore();
+    }
+    expect((await closed)[0]).toBe(4001);
+  } finally {
+    socket.terminate();
+    feed.close();
+  }
+});
+
+it("disconnects a client that does not answer a heartbeat", async () => {
+  const token = jwt.sign({ userId: "test" }, process.env.JWT_SECRET!, { expiresIn: 300 });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const feed = await startFeed();
+    const socket = new WebSocket(feed.url, {
+      headers: { cookie: "accessToken=" + token }, autoPong: false,
+    });
+    try {
+      await once(socket, "open");
+      const ping = once(socket, "ping");
+      vi.advanceTimersByTime(30_000);
+      await ping;
+      const closed = once(socket, "close");
+      vi.advanceTimersByTime(30_000);
+      expect((await closed)[0]).toBe(1006);
+    } finally {
+      socket.terminate();
+      feed.close();
+    }
+  } finally {
+    vi.useRealTimers();
   }
 });

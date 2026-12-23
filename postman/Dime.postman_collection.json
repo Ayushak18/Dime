@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "3f9cc6d2-6b78-4724-8f57-8c2dda686371",
     "name": "Dime API",
-    "description": "Endpoints for the Dime API (apps/api). Add a new request here whenever a new route is added.",
+    "description": "For the live feed, import Dime Local.postman_environment.json and select Dime Local. Send Login, then create a WebSocket request to {{dime_ws_url}} with header Cookie set to accessToken={{dime_access_token}}. Connect and send {{dime_subscribe}} as text. Disconnect before Logout.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -60,7 +60,31 @@
     },
     {
       "name": "Login",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get(\"dime_ws_url\") === \"ws://localhost:4000/api/v1/ws\") {",
+              "  pm.environment.set(\"dime_access_token\", \"\");",
+              "  if (pm.response.code === 200) {",
+              "    const cookie = pm.response.headers.all().find(h =>",
+              "      h.key.toLowerCase() === \"set-cookie\" && h.value.startsWith(\"accessToken=\")",
+              "    );",
+              "    const token = cookie?.value.split(\";\")[0].slice(\"accessToken=\".length);",
+              "    pm.test(\"WebSocket access cookie received\", () => {",
+              "      pm.expect(token).to.be.a(\"string\").and.not.empty;",
+              "    });",
+              "    if (token) pm.environment.set(\"dime_access_token\", token);",
+              "  }",
+              "}"
+            ]
+          }
+        }
+      ],
       "request": {
+        "description": "With Dime Local selected, Login and Refresh set the access cookie variable for the WebSocket tab. Use Signup once if you need a local test account.",
         "method": "POST",
         "header": [
           { "key": "Content-Type", "value": "application/json" }
@@ -79,6 +103,29 @@
     },
     {
       "name": "Refresh",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get(\"dime_ws_url\") === \"ws://localhost:4000/api/v1/ws\") {",
+              "  pm.environment.set(\"dime_access_token\", \"\");",
+              "  if (pm.response.code === 200) {",
+              "    const cookie = pm.response.headers.all().find(h =>",
+              "      h.key.toLowerCase() === \"set-cookie\" && h.value.startsWith(\"accessToken=\")",
+              "    );",
+              "    const token = cookie?.value.split(\";\")[0].slice(\"accessToken=\".length);",
+              "    pm.test(\"WebSocket access cookie received\", () => {",
+              "      pm.expect(token).to.be.a(\"string\").and.not.empty;",
+              "    });",
+              "    if (token) pm.environment.set(\"dime_access_token\", token);",
+              "  }",
+              "}"
+            ]
+          }
+        }
+      ],
       "request": {
         "method": "POST",
         "header": [],
@@ -196,6 +243,19 @@
     },
     {
       "name": "Logout",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get(\"dime_ws_url\") === \"ws://localhost:4000/api/v1/ws\") {",
+              "  pm.environment.set(\"dime_access_token\", \"\");",
+              "}"
+            ]
+          }
+        }
+      ],
       "request": {
         "method": "POST",
         "header": [],
