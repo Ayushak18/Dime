@@ -27,7 +27,7 @@ export function signAccessToken(userId: string) {
 }
 
 export function verifyAccessToken(token: string) {
-  return jwt.verify(token, JWT_SECRET) as { userId: string };
+  return jwt.verify(token, JWT_SECRET) as { userId: string; exp?: number };
 }
 
 export function generateRefreshToken() {

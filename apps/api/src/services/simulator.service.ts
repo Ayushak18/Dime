@@ -26,9 +26,12 @@ export async function tick() {
     ),
   );
 
-  results.forEach((result, index) => {
+  return results.flatMap((result, index) => {
     if (result.status === "rejected") {
       console.error(`Price update failed for ${stocks[index].symbol}:`, result.reason);
+      return [];
     }
+    const { symbol, priceCents, updatedAt } = result.value;
+    return [{ symbol, price: priceCents / 100, updatedAt }];
   });
 }
