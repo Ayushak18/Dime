@@ -8,9 +8,11 @@ Early-stage, actively being built. So far:
 
 - REST API with a Postgres-backed stock list (`GET /api/v1/stocks`)
 - Full auth flow: signup, login, logout, and refresh-token rotation, using `httpOnly` cookies
+- Stock simulator with normal, high-volatility and crash modes
+- Authenticated WebSocket subscriptions for live prices
 - Next.js frontend scaffolded, not yet wired to the API
 
-Not yet built: market simulator, WebSockets, Redis, paper trading, matching engine, Kafka, deployment.
+Not yet built: Redis, paper trading, matching engine, Kafka, deployment.
 
 ## Tech stack
 
@@ -27,7 +29,7 @@ apps/
   web/   Next.js frontend (not yet connected to the API)
 ```
 
-The API is versioned under `/api/v1`. `app.ts` builds and exports the configured Express app; `server.ts` only starts it listening — kept separate so the app can be tested without binding a port.
+The API is versioned under `/api/v1`. `app.ts` builds and exports the configured Express app; `server.ts` starts the HTTP server, WebSocket feed and simulator — kept separate so the app can be tested without binding a port.
 
 ## Getting started
 
@@ -81,7 +83,7 @@ Vitest and Supertest exercise the Express app directly. Testcontainers starts a 
 
 - Run price calculation tests without Docker with `npm run test:unit --prefix apps/api`.
 - Type-check the API and tests with `npm run test:types --prefix apps/api`.
-- Open `apps/api/coverage/index.html` after a coverage run. Coverage excludes generated Prisma code and `server.ts`. Tests invoke simulator ticks directly, so they do not exercise the timer.
+- Open `apps/api/coverage/index.html` after a coverage run. Coverage excludes generated Prisma code and `server.ts`. Scheduler tests use fake timers. Integration tests use real WebSocket connections and call the simulator directly.
 
 Initial API coverage baseline (17 tests) — 97.18% lines, 86.66% branches, 100% functions.
 
@@ -106,7 +108,40 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 | POST | `/api/v1/auth/refresh` | Rotate the refresh token, issue a new access token |
 | POST | `/api/v1/auth/logout` | Invalidate the refresh token, clear cookies |
 
-A ready-to-import Postman collection is at [`postman/Dime.postman_collection.json`](postman/Dime.postman_collection.json).
+### Test WebSockets in Postman
+
+Use **Import → Files** to load [Dime API](postman/Dime.postman_collection.json) and [Dime Local](postman/Dime%20Local.postman_environment.json). Skip the YAML folder. Select **Dime Local** as the active environment in both tabs.
+
+1. Use the updated collection's **Login** request with a local test account. Run **Signup** first if needed. Login and Refresh read the access cookie from the response and update the local environment.
+2. Choose **New → WebSocket** and enter `{{dime_ws_url}}`. Before connecting, add a header named `Cookie` with value `accessToken={{dime_access_token}}`.
+3. Click **Connect**. Send `{{dime_subscribe}}` as text, or paste the literal JSON below. Expect a subscription acknowledgement, then AAPL and MSFT prices.
+4. Send `{{dime_unsubscribe}}` to drop MSFT or `{{dime_invalid}}` to test validation. Save the socket tab once for reuse.
+5. After code 4001, run **Refresh** or **Login**, reconnect and resubscribe. Disconnect before **Logout** to clear the local token. Keep token values private and never export a populated environment.
+
+## Live price feed
+
+1. Start the API and sign in with `POST /api/v1/auth/login`. Use the same host for login and the socket.
+2. Connect a WebSocket client to `ws://localhost:4000/api/v1/ws` with the `accessToken` cookie. Browsers send matching cookies automatically. In Postman, use a WebSocket request and supply the login cookie if needed. Keep credentials out of saved requests.
+3. Send a JSON text frame such as `{"type":"subscribe","symbols":["AAPL","MSFT"]}`. The reply lists the full active set, for example `{"type":"subscriptions","symbols":["AAPL","MSFT"]}`.
+4. Wait for a simulator tick. To remove a symbol, send `{"type":"unsubscribe","symbols":["MSFT"]}`.
+
+Example price frame (prices in dollars, timestamps in UTC)
+
+```json
+{
+  "type": "prices",
+  "data": [
+    { "symbol": "AAPL", "price": 226.49, "updatedAt": "2026-12-23T10:00:00.000Z" }
+  ]
+}
+```
+
+Each connection starts with no subscriptions. Fetch `GET /api/v1/stocks` for initial values. The simulator attempts a tick every three seconds and skips busy intervals. Only successful writes produce quotes. Retain the previous price for missing symbols and use the last update time to detect stale quotes. Subscription acknowledgements confirm the filter only. Unknown symbols produce no quotes.
+
+- Use at most 100 distinct uppercase symbols per connection and 4 KiB per message. Malformed commands receive an error frame.
+- Browser origins must match `WEB_ORIGIN` (default `http://localhost:3000`). An invalid login returns HTTP 401 during upgrade. A disallowed origin returns 403.
+- On close code 4001, refresh over HTTP and reconnect. Resend subscriptions on each connection. Logout clients should close their socket because access tokens remain valid until expiry.
+- The server pings every 30 seconds and drops unresponsive or slow clients. Subscriptions live in memory on one API instance.
 
 ## Roadmap
 
