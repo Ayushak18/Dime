@@ -16,7 +16,8 @@ export function setMode(mode: SimulatorMode) {
 export async function tick() {
   const stocks = await prisma.stock.findMany();
 
-  await Promise.all(
+  // Keep the scheduler busy until every write finishes, even when one fails.
+  const results = await Promise.allSettled(
     stocks.map((stock) =>
       prisma.stock.update({
         where: { id: stock.id },
@@ -24,4 +25,10 @@ export async function tick() {
       }),
     ),
   );
+
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      console.error(`Price update failed for ${stocks[index].symbol}:`, result.reason);
+    }
+  });
 }

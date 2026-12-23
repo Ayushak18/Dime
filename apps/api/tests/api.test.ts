@@ -158,3 +158,25 @@ it("persists the result of a crash tick for every stock", async () => {
   const stocks = await prisma.stock.findMany({ orderBy: { symbol: "asc" } });
   expect(stocks.map(stock => stock.priceCents)).toEqual([9950, 19900]);
 });
+
+it("keeps a rejected stock at its previous price while persisting other updates", async () => {
+  await prisma.stock.createMany({ data: [
+    { symbol: "A", name: "Alpha", priceCents: 10000 },
+    { symbol: "B", name: "Beta", priceCents: 20000 },
+  ] });
+  // Reject changes to A only in this disposable test database.
+  await prisma.$executeRaw`ALTER TABLE "Stock" ADD CONSTRAINT freeze_a CHECK ("symbol" <> 'A' OR "priceCents" = 10000)`;
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    simulator.setMode("crash");
+    await simulator.tick();
+    expect(log).toHaveBeenCalledWith("Price update failed for A:", expect.anything());
+    const stocks = await prisma.stock.findMany({ orderBy: { symbol: "asc" } });
+    expect(stocks.map(stock => stock.priceCents)).toEqual([10000, 19900]);
+  } finally {
+    random.mockRestore();
+    log.mockRestore();
+    await prisma.$executeRaw`ALTER TABLE "Stock" DROP CONSTRAINT freeze_a`;
+  }
+});
