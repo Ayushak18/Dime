@@ -9,16 +9,16 @@ Early-stage, actively being built. So far:
 - REST API with a Postgres-backed stock list (`GET /api/v1/stocks`)
 - Full auth flow: signup, login, logout, and refresh-token rotation, using `httpOnly` cookies
 - Stock simulator with normal, high-volatility and crash modes
-- Authenticated WebSocket subscriptions for live prices
+- Redis Pub/Sub distributes confirmed prices to authenticated WebSocket subscribers across API instances
 - [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator history and account watchlists
 
-Not yet built: Redis, paper trading, matching engine, Kafka, deployment.
+Not yet built: paper trading, matching engine, Kafka, deployment.
 
 ## Tech stack
 
 - **API** — Node, Express 5, TypeScript (native ESM), Prisma, PostgreSQL
 - **Web** — Next.js (App Router), React Compiler, Tailwind
-- **Infra (local)** — Docker Compose (Postgres)
+- **Infra (local)** — Docker Compose (Postgres and Redis)
 - **Auth** — JWT access tokens + rotating refresh tokens, both as `httpOnly` cookies
 
 ## Architecture at a glance
@@ -29,28 +29,30 @@ apps/
   web/   Next.js dashboard, Storybook and Playwright tests
 ```
 
-The API is versioned under `/api/v1`. `app.ts` builds and exports the configured Express app; `server.ts` starts the HTTP server, WebSocket feed and simulator — kept separate so the app can be tested without binding a port.
+The API is versioned under `/api/v1`. `app.ts` builds and exports the configured Express app; `server.ts` starts the HTTP server and WebSocket feed, and `worker.ts` runs the simulator — kept separate so the app can be tested without binding a port.
 
 ## Getting started
 
 This is a monorepo without npm workspaces, so dependencies are installed per app.
 
-**1. Start Postgres:**
+Run these steps from the repository root. Keep any existing environment files.
+
+**1. Configure a fresh checkout**
 ```bash
-docker compose up -d
+cp -n .env.example .env
+cp -n apps/api/.env.example apps/api/.env
 ```
 
-**2. Install dependencies:**
+**2. Start PostgreSQL and Redis**
 ```bash
-npm install                 # root (just concurrently, for running both apps)
-cd apps/api && npm install
-cd ../web && npm install
+docker compose up -d --wait
 ```
 
-**3. Configure environment variables:**
+**3. Install dependencies**
 ```bash
-cp .env.example .env                  # root — Postgres credentials for Docker Compose
-cp apps/api/.env.example apps/api/.env  # API — DATABASE_URL, JWT_SECRET, etc.
+npm ci
+npm ci --prefix apps/api
+npm ci --prefix apps/web
 ```
 
 **4. Apply migrations and seed data:**
@@ -59,9 +61,10 @@ cd apps/api
 npx prisma migrate deploy --config prisma7.config.ts
 npm run db:generate
 npm run db:seed
+cd ../..
 ```
 
-**5. Run both apps:**
+**5. Start the API, simulator worker and dashboard**
 ```bash
 # from the repo root
 npm run dev
@@ -80,7 +83,7 @@ npm test
 npm run test:coverage
 ```
 
-Vitest and Supertest exercise the Express app directly. Testcontainers starts a disposable PostgreSQL 16 database, applies the Prisma migrations and removes the container after the suite. You can leave the development server and Compose database stopped.
+Vitest and Supertest exercise the Express app directly. Testcontainers starts disposable PostgreSQL 16 and Redis 7 containers, applies migrations and removes the containers after the suite. You can leave the development server and Compose database stopped.
 
 - Run price calculation tests without Docker with `npm run test:unit --prefix apps/api`.
 - Type-check the API and tests with `npm run test:types --prefix apps/api`.
@@ -90,13 +93,13 @@ Initial API coverage baseline (17 tests) — 97.18% lines, 86.66% branches, 100%
 
 ## CI and delivery
 
-[GitHub Actions](.github/workflows/ci.yml) runs **Test and build** on pushes and pull requests. It installs locked dependencies, generates the Prisma client, lints and type-checks both apps, runs the API suite against disposable PostgreSQL and builds both apps. Download the HTML coverage report from the workflow run under **Artifacts** for seven days.
+[GitHub Actions](.github/workflows/ci.yml) runs **Test and build** on pushes and pull requests. It installs locked dependencies, generates the Prisma client, lints and type-checks both apps, runs the API suite against disposable PostgreSQL and Redis and builds both apps. Download the HTML coverage report from the workflow run under **Artifacts** for seven days.
 
 Open a pull request when a branch is ready for review. The workflow has read-only repository permissions and never opens or merges a pull request. To block failing changes, require **Test and build** in the branch rules for `main`.
 
 After a successful push to `main`, the [packaging script](.github/package.sh) checks the compiled API health endpoint and the standalone web homepage before publishing `dime-<commit SHA>` as a workflow artifact for 14 days. A merge into `main` also triggers this step. No hosting target is configured.
 
-The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply runtime configuration separately. Apply migrations to the target database before starting the API. Run `node dist/server.js` from `api/` and `node server.js` from `web/`. The packaging check loads the API without starting its background simulator.
+The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply runtime configuration separately. Apply migrations to the target database before starting the API. Run `node dist/server.js` and `node dist/worker.js` as separate processes from `api/`, and `node server.js` from `web/`. The packaging check loads the API without starting its background simulator.
 
 ## API
 
@@ -182,6 +185,22 @@ From this phase onward, include relevant tests with every feature and a regressi
 Each tick updates the current price and records its history in one transaction per stock. The dashboard reloads the last hour on connection and reconnection, with up to 1,200 points per stock. Each point contains `time` in Unix milliseconds and `price` in USD. A stock without recent samples returns its last known quote with the original timestamp. Stored ticks currently have no automatic expiration.
 
 Watchlist changes require an authenticated cookie. Repeating an add or removal returns HTTP 204. Adding an unknown symbol returns HTTP 404.
+
+### Phase 7 — Redis price distribution
+
+```text
+Simulator worker → PostgreSQL (current price and history)
+                 → Redis channel dime:prices → API :4000 → WebSocket clients
+                                             → API :4001 → WebSocket clients
+```
+
+Each worker attempts a tick every three seconds. One worker holds a renewable 12-second Redis lease. A standby can take over on its first tick after expiry. Workers check ownership before publishing, and each database update checks that the previous price timestamp still matches. This reduces overlap but does not guarantee exactly-once execution across Redis and PostgreSQL.
+
+All processes need the same PostgreSQL database and Redis instance. Use a separate Redis instance for each environment because Pub/Sub channels span logical databases. The default `REDIS_URL` is `redis://127.0.0.1:6379`. Redis also stores the shared simulator mode, which defaults to normal if the key is missing.
+
+To try two servers, leave `npm run dev` running and execute `PORT=4001 npm run dev --prefix apps/api` in another terminal. Connect authenticated WebSocket clients to ports 4000 and 4001 and subscribe to the same symbols. Compare their prices and timestamps. Run `npm run dev:worker --prefix apps/api` separately only for a standby or when starting processes individually.
+
+Redis must be available at startup. During a Redis outage, workers cannot renew their leases and mode requests return HTTP 503. The dashboard marks quiet feeds as delayed. A restored subscription closes affected sockets with code 1012 so the browser reloads recent history and subscribes again. Pub/Sub has no replay. A committed price can miss publication if the worker exits between the two operations. PostgreSQL retains that price for the next history load.
 
 ## License
 
