@@ -316,3 +316,54 @@ it("disconnects a client that does not answer a heartbeat", async () => {
     vi.useRealTimers();
   }
 });
+
+it("returns bounded chronological history and rejects unsupported windows", async () => {
+  const stock = await prisma.stock.create({ data: { symbol: "X", name: "Example", priceCents: 10000 } });
+  const path = api + "/stocks/history";
+  await request(app).get(path + "?minutes=0").expect(400);
+  const initial = await request(app).get(path).expect(200);
+  expect(initial.body.data[0].points).toEqual([{ price: 100, time: stock.updatedAt.getTime() }]);
+  const older = new Date(Date.now() - 600_000);
+  await prisma.stockPrice.create({ data: { stockId: stock.id, recordedAt: older, priceCents: 9999 } });
+  const [quote] = await simulator.tick();
+  const point = { time: quote.updatedAt.getTime(), price: quote.price };
+  const short = await request(app).get(path + "?minutes=5").expect(200);
+  expect(short.body.data[0].points).toEqual([point]);
+  const longer = await request(app).get(path + "?minutes=15").expect(200);
+  expect(longer.body.data[0].points).toEqual([{ price: 99.99, time: older.getTime() }, point]);
+});
+
+it("rolls back a quote when its history write fails", async () => {
+  const stock = await prisma.stock.create({ data: { symbol: "X", name: "Example", priceCents: 10000 } });
+  await prisma.$executeRaw`ALTER TABLE "StockPrice" ADD CONSTRAINT no_prices CHECK (false)`;
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await simulator.tick()).toEqual([]);
+    expect(await prisma.stock.findUnique({ where: { id: stock.id } })).toEqual(stock);
+  } finally {
+    log.mockRestore();
+    await prisma.$executeRaw`ALTER TABLE "StockPrice" DROP CONSTRAINT no_prices`;
+  }
+});
+
+it("isolates watchlists and makes repeated saves and removals safe", async () => {
+  const path = api + "/watchlist";
+  await request(app).get(path).expect(401);
+  await request(app).put(path + "/X").expect(401);
+  await request(app).delete(path + "/X").expect(401);
+  await prisma.stock.create({ data: { symbol: "X", name: "Example", priceCents: 10000 } });
+  const { client } = await login();
+  await client.put(path + "/UNKNOWN").expect(404);
+  await client.put(path + "/X").expect(204);
+  await client.put(path + "/X").expect(204);
+  const other = request.agent(app);
+  const second = { ...credentials, email: "other@example.test" };
+  await other.post(auth + "/signup").send(second).expect(201);
+  await other.post(auth + "/login").send(second).expect(200);
+  await other.get(path).expect(200, { status: "ok", data: [] });
+  await other.delete(path + "/X").expect(204);
+  await client.get(path).expect(200, { status: "ok", data: ["X"] });
+  await client.delete(path + "/X").expect(204);
+  await client.delete(path + "/X").expect(204);
+  await client.get(path).expect(200, { status: "ok", data: [] });
+});
