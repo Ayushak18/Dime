@@ -18,12 +18,19 @@ export async function tick() {
 
   // Keep the scheduler busy until every write finishes, even when one fails.
   const results = await Promise.allSettled(
-    stocks.map((stock) =>
-      prisma.stock.update({
+    stocks.map((stock) => {
+      const priceCents = nextPrice(stock.priceCents, currentMode);
+      const updatedAt = new Date();
+      // Prisma commits both writes together, independently for each symbol.
+      return prisma.stock.update({
         where: { id: stock.id },
-        data: { priceCents: nextPrice(stock.priceCents, currentMode) },
-      }),
-    ),
+        data: {
+          priceCents,
+          updatedAt,
+          prices: { create: { priceCents, recordedAt: updatedAt } },
+        },
+      });
+    }),
   );
 
   return results.flatMap((result, index) => {

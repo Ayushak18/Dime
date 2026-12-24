@@ -21,6 +21,7 @@ export function ConnectionIndicator({ status }: { status: Status }) {
 }
 
 type Props = {
+  watchlist?: ReturnType<typeof import("./use-watchlist").useWatchlist>;
   stocks?: Stock[];
   status?: Status;
   accountId?: string;
@@ -41,6 +42,7 @@ function readSaved(key: string) {
 }
 
 export function Dashboard({
+  watchlist,
   stocks = previewStocks,
   status = "Demo data",
   accountId,
@@ -58,16 +60,17 @@ export function Dashboard({
     () => readSaved(key),
     () => "[]",
   );
-  const saved: string[] =
-    fallback ??
-    (() => {
-      try {
-        const list = JSON.parse(stored);
-        return Array.isArray(list) ? list : [];
-      } catch {
-        return [];
-      }
-    })();
+  const saved: string[] = watchlist
+    ? (watchlist.symbols ?? [])
+    : (fallback ??
+      (() => {
+        try {
+          const list = JSON.parse(stored);
+          return Array.isArray(list) ? list : [];
+        } catch {
+          return [];
+        }
+      })());
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (
@@ -84,6 +87,7 @@ export function Dashboard({
   }, [key]);
 
   function toggle(symbol: string) {
+    if (watchlist) return watchlist.toggle(symbol);
     const next = saved.includes(symbol)
       ? saved.filter((s) => s !== symbol)
       : [...saved, symbol];
@@ -160,7 +164,21 @@ export function Dashboard({
             {date} <i /> USD
           </span>
         </div>
-        {current ? (
+        {watchlist?.error && (
+          <p role="alert">
+            {watchlist.error}{" "}
+            <button className="switch" onClick={watchlist.retry}>
+              Reload watchlist
+            </button>
+          </p>
+        )}
+        {watching && watchlist && !watchlist.symbols ? (
+          <section className="empty">
+            <h2>
+              {watchlist.error ? "Watchlist unavailable" : "Loading watchlist…"}
+            </h2>
+          </section>
+        ) : current ? (
           <>
             <div className="cards">
               {visible.map((stock) => (
@@ -169,6 +187,9 @@ export function Dashboard({
                   stock={stock}
                   selected={stock === current}
                   saved={saved.includes(stock.symbol)}
+                  saveDisabled={
+                    !!watchlist && (!watchlist.symbols || watchlist.saving)
+                  }
                   onSave={() => toggle(stock.symbol)}
                   onSelect={() => setSelected(stock.symbol)}
                 />

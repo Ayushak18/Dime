@@ -10,7 +10,7 @@ Early-stage, actively being built. So far:
 - Full auth flow: signup, login, logout, and refresh-token rotation, using `httpOnly` cookies
 - Stock simulator with normal, high-volatility and crash modes
 - Authenticated WebSocket subscriptions for live prices
-- [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator charts and browser-local watchlists
+- [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator history and account watchlists
 
 Not yet built: Redis, paper trading, matching engine, Kafka, deployment.
 
@@ -56,7 +56,8 @@ cp apps/api/.env.example apps/api/.env  # API — DATABASE_URL, JWT_SECRET, etc.
 **4. Apply migrations and seed data:**
 ```bash
 cd apps/api
-npx prisma migrate dev
+npx prisma migrate deploy --config prisma7.config.ts
+npm run db:generate
 npm run db:seed
 ```
 
@@ -103,6 +104,10 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 |---|---|---|
 | GET | `/api/v1/health` | Health check |
 | GET | `/api/v1/stocks` | List stocks |
+| GET | `/api/v1/stocks/history?minutes=60` | Chronological points for each symbol. Choose 5, 15 or 60 minutes. Defaults to 60. |
+| GET | `/api/v1/watchlist` | List the signed-in user's starred symbols |
+| PUT | `/api/v1/watchlist/:symbol` | Star a stock for the signed-in user |
+| DELETE | `/api/v1/watchlist/:symbol` | Remove a star for the signed-in user |
 | POST | `/api/v1/auth/signup` | Create an account |
 | POST | `/api/v1/auth/login` | Log in, sets auth cookies |
 | POST | `/api/v1/auth/refresh` | Rotate the refresh token, issue a new access token |
@@ -171,6 +176,12 @@ From this phase onward, include relevant tests with every feature and a regressi
 - [x] **5.3** Connect the dashboard to the API and WebSocket feed. Keep stories independent of the running backend.
 - [x] **5.4** Build Storybook and run Playwright dashboard flows in CI.
 - [x] **5.5** Compare [Storybook screenshots](apps/web/README.md#visual-checks) in CI and upload differences on failure.
+
+### Phase 6 — Simulated history and watchlists
+
+Each tick updates the current price and records its history in one transaction per stock. The dashboard reloads the last hour on connection and reconnection, with up to 1,200 points per stock. Each point contains `time` in Unix milliseconds and `price` in USD. A stock without recent samples returns its last known quote with the original timestamp. Stored ticks currently have no automatic expiration.
+
+Watchlist changes require an authenticated cookie. Repeating an add or removal returns HTTP 204. Adding an unknown symbol returns HTTP 404.
 
 ## License
 

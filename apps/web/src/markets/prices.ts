@@ -12,7 +12,10 @@ export function appendQuotes(stocks: Stock[], quotes: Quote[]) {
     const time = Date.parse(quote.updatedAt);
     if (!Number.isFinite(time) || time <= latest(stock).time) return stock;
     const points = [...stock.points, { time, price: quote.price }];
-    return { ...stock, points: points.slice(-1200) };
+    return {
+      ...stock,
+      points: points.slice(-1200).filter((p) => p.time >= time - 3_600_000),
+    };
   });
 }
 

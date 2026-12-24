@@ -54,11 +54,19 @@ type Props = {
   stock: Stock;
   selected: boolean;
   saved: boolean;
+  saveDisabled?: boolean;
   onSelect: () => void;
   onSave: () => void;
 };
 
-export function StockCard({ stock, selected, saved, onSelect, onSave }: Props) {
+export function StockCard({
+  stock,
+  selected,
+  saved,
+  saveDisabled,
+  onSelect,
+  onSave,
+}: Props) {
   const { symbol, name, points } = stock;
   const values = points.map((p) => p.price);
   const low = Math.min(...values);
@@ -106,6 +114,7 @@ export function StockCard({ stock, selected, saved, onSelect, onSave }: Props) {
       </button>
       <button
         className="star"
+        disabled={saveDisabled}
         aria-label={
           (saved ? "Remove " : "Add ") +
           symbol +

@@ -13,20 +13,23 @@ datasource db {
 }
 
 model Stock {
-  id         String   @id @default(cuid())
-  symbol     String   @unique
+  prices     StockPrice[]
+  watchers   WatchlistEntry[]
+  id         String           @id @default(cuid())
+  symbol     String           @unique
   name       String
   priceCents Int
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
 }
 
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
+  watchlist     WatchlistEntry[]
+  id            String           @id @default(cuid())
+  email         String           @unique
   passwordHash  String
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
   refreshTokens RefreshToken[]
 }
 
@@ -37,4 +40,23 @@ model RefreshToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
+}
+
+model StockPrice {
+  stockId    String
+  stock      Stock    @relation(fields: [stockId], references: [id], onDelete: Cascade)
+  recordedAt DateTime
+  priceCents Int
+
+  @@id([stockId, recordedAt])
+}
+
+model WatchlistEntry {
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stockId String
+  stock   Stock  @relation(fields: [stockId], references: [id], onDelete: Cascade)
+
+  @@id([userId, stockId])
+  @@index([stockId])
 }

@@ -2,7 +2,7 @@
 
 Run `npm run dev` from the repository root to start the web app and API. Open http://localhost:3000. Guests can explore fixed demo data without the API by running `npm run dev` from this directory.
 
-Sign in or register to load the stock snapshot and subscribe to the simulator. Live charts keep the latest 1,200 observations per symbol in memory. Reloading starts a new chart. Historical ranges and volume are demo-only. Watchlists are saved in local storage separately for each account and the demo.
+Sign in to load up to 1,200 stored simulator ticks per symbol and subscribe to live updates. The 5m, 15m and 1H chart windows end at the latest observed tick. Reloading restores the available history. Longer ranges and volume use demo data only. Signed-in watchlists use PostgreSQL and import previously saved account stars on first load. Demo stars stay in this browser.
 
 The default API is `http://localhost:4000/api/v1`. To change it, set `NEXT_PUBLIC_API_URL` before building, including the version path without a trailing slash. Set the API’s `WEB_ORIGIN` to the web origin. Use the same hostname for both services so cookies reach the WebSocket.
 
