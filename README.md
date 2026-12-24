@@ -10,7 +10,7 @@ Early-stage, actively being built. So far:
 - Full auth flow: signup, login, logout, and refresh-token rotation, using `httpOnly` cookies
 - Stock simulator with normal, high-volatility and crash modes
 - Authenticated WebSocket subscriptions for live prices
-- Next.js frontend scaffolded, not yet wired to the API
+- [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator charts and browser-local watchlists
 
 Not yet built: Redis, paper trading, matching engine, Kafka, deployment.
 
@@ -26,7 +26,7 @@ Not yet built: Redis, paper trading, matching engine, Kafka, deployment.
 ```
 apps/
   api/   Express API — routes -> services -> Prisma -> Postgres
-  web/   Next.js frontend (not yet connected to the API)
+  web/   Next.js dashboard, Storybook and Playwright tests
 ```
 
 The API is versioned under `/api/v1`. `app.ts` builds and exports the configured Express app; `server.ts` starts the HTTP server, WebSocket feed and simulator — kept separate so the app can be tested without binding a port.
@@ -166,10 +166,11 @@ From this phase onward, include relevant tests with every feature and a regressi
 
 ### Phase 5 — Dashboard and Storybook
 
-- [ ] **5.1** Set up Storybook in `apps/web` with the dashboard’s shared styles, typography and colours.
+- [x] **5.1** Set up Storybook in `apps/web` with the dashboard’s shared styles, typography and colours.
 - [ ] **5.2** Build stock cards, charts, the watchlist and the connection indicator in isolation. Use fixed sample data to preview rising and falling prices, loading, empty, error and offline states.
-- [ ] **5.3** Connect the dashboard to the API and WebSocket feed. Keep stories independent of the running backend.
-- [ ] **5.4** Run Storybook builds and visual regression checks in CI. Add Playwright tests for key dashboard flows.
+- [x] **5.3** Connect the dashboard to the API and WebSocket feed. Keep stories independent of the running backend.
+- [x] **5.4** Build Storybook and run Playwright dashboard flows in CI.
+- [ ] **5.5** Add visual regression comparisons in CI.
 
 ## License
 
