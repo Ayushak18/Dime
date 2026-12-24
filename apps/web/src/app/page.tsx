@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useWatchlist } from "../markets/use-watchlist";
 import { Dashboard } from "../markets/dashboard";
 import {
   auth,
@@ -17,10 +18,12 @@ function LiveDashboard({
   user: Account;
   onExit: () => void;
 }) {
+  const watchlist = useWatchlist(user.id);
   const { stocks, status } = useMarket(user, onExit);
   const [error, setError] = useState(false);
   return (
     <Dashboard
+      watchlist={watchlist}
       stocks={stocks}
       status={status}
       accountId={user.id}
@@ -104,8 +107,8 @@ export default function Home() {
           {signup ? "Create your account" : "Sign in to Dime"}
         </h2>
         <p>
-          Follow the simulator’s live prices and save your watchlist on this
-          device.
+          Follow the simulator’s live prices and sync your watchlist across
+          devices.
         </p>
         <form
           onSubmit={async (event) => {

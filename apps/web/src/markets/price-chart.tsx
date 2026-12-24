@@ -150,8 +150,12 @@ export function PriceChart({
   demoIndex?: number;
 }) {
   const [range, setRange] = useState<Period>("1D");
+  const [minutes, setMinutes] = useState(60);
   const demo = demoIndex !== undefined;
-  const points = demo ? demoSeries(demoIndex, range) : stock.points;
+  const cutoff = stock.points[stock.points.length - 1].time - minutes * 60_000;
+  const points = demo
+    ? demoSeries(demoIndex, range)
+    : stock.points.filter((p) => p.time >= cutoff);
   const values = points.map((p) => p.price);
   const movement = change(points);
   const stats = [
@@ -183,11 +187,25 @@ export function PriceChart({
               ))}
             </div>
           ) : (
-            <small>Latest {points.length} samples</small>
+            <div
+              className="ranges"
+              aria-label="Price history range"
+              role="group"
+            >
+              {[5, 15, 60].map((value) => (
+                <button
+                  key={value}
+                  aria-pressed={minutes === value}
+                  onClick={() => setMinutes(value)}
+                >
+                  {value === 60 ? "1H" : value + "m"}
+                </button>
+              ))}
+            </div>
           )}
         </div>
         <Plot
-          key={stock.symbol + range}
+          key={stock.symbol + range + minutes}
           points={points}
           period={demo ? range : "Live"}
         />

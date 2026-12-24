@@ -63,8 +63,16 @@ test("sign in, subscribe and replace the demo with live quotes", async ({
   const email = "test.dashboard.notifications@example.test";
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
-    const data = path.endsWith("/stocks")
-      ? [{ symbol: "AAPL", name: "Apple Inc.", price: 100 }]
+    if (path.endsWith("/watchlist"))
+      return route.fulfill({ json: { data: [] } });
+    const data = path.endsWith("/stocks/history")
+      ? [
+          {
+            symbol: "AAPL",
+            name: "Apple Inc.",
+            points: [{ time: Date.now(), price: 100 }],
+          },
+        ]
       : { id: "test", email };
     return route.fulfill({ json: { status: "ok", data } });
   });
@@ -119,11 +127,22 @@ test("retry a failed market snapshot without losing the account", async ({
       json: { data: { id: "test", email: "test@example.test" } },
     }),
   );
+  await page.route("**/api/v1/watchlist", (route) =>
+    route.fulfill({ json: { data: [] } }),
+  );
   let available = false;
-  await page.route("**/api/v1/stocks", (route) =>
+  await page.route("**/api/v1/stocks/history", (route) =>
     available
       ? route.fulfill({
-          json: { data: [{ symbol: "AAPL", name: "Apple Inc.", price: 100 }] },
+          json: {
+            data: [
+              {
+                symbol: "AAPL",
+                name: "Apple Inc.",
+                points: [{ time: Date.now(), price: 100 }],
+              },
+            ],
+          },
         })
       : route.fulfill({ status: 503 }),
   );
@@ -148,4 +167,71 @@ test("retry a failed market snapshot without losing the account", async ({
   available = true;
   await expect(page.getByText("Simulator live")).toBeVisible();
   await expect(page.getByRole("article")).toContainText("$102.00");
+});
+
+test("restore account stars and filter stored ticks after reload", async ({
+  page,
+}) => {
+  const now = Date.now();
+  let saved = false;
+  await page.addInitScript(() => localStorage.setItem("dime:signed-in", "1"));
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({ json: { data: { id: "user", email: "me@example.test" } } }),
+  );
+  await page.route("**/api/v1/stocks/history", (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            symbol: "AAPL",
+            name: "Apple Inc.",
+            points: [30, 10, 1].map((age) => ({
+              time: now - age * 60000,
+              price: 100 + age,
+            })),
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/watchlist", (route) =>
+    route.fulfill({ json: { data: saved ? ["AAPL"] : [] } }),
+  );
+  await page.route("**/api/v1/watchlist/AAPL", (route) => {
+    saved = route.request().method() === "PUT";
+    return route.fulfill({ status: 204 });
+  });
+  await page.routeWebSocket("**/api/v1/ws", (ws) => {
+    ws.onMessage(() =>
+      ws.send(
+        JSON.stringify({
+          type: "prices",
+          data: [
+            {
+              symbol: "AAPL",
+              price: 105,
+              updatedAt: new Date(now).toISOString(),
+            },
+          ],
+        }),
+      ),
+    );
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Add AAPL to watchlist" }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove AAPL from watchlist" }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Watchlist", exact: true }).click();
+  const plot = page.getByRole("slider");
+  await expect(plot).toHaveAttribute("aria-valuemax", "3");
+  await page.getByRole("button", { name: "15m" }).click();
+  await expect(plot).toHaveAttribute("aria-valuemax", "2");
+  await page.getByRole("button", { name: "5m", exact: true }).click();
+  await expect(plot).toHaveAttribute("aria-valuemax", "1");
+  await page
+    .getByRole("button", { name: "Remove AAPL from watchlist" })
+    .click();
+  await expect(page.getByText("Your watchlist is empty")).toBeVisible();
 });

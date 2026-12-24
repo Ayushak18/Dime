@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { appendQuotes, type Stock } from "./prices";
 
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
+export const api =
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
 export type Account = { id: string; email: string };
 export type Connection =
   "Connecting" | "Live" | "Reconnecting" | "Delayed" | "Offline" | "Feed error";
@@ -63,22 +64,15 @@ export function useMarket(account: Account | null, expire: () => void) {
 
     async function connect() {
       try {
-        const response = await fetch(api + "/stocks", {
+        const response = await fetch(api + "/stocks/history", {
           signal: AbortSignal.timeout(8000),
         });
         if (!response.ok) throw new Error();
-        const {
-          data,
-        }: { data: { symbol: string; name: string; price: number }[] } =
-          await response.json();
+        const { data }: { data: Stock[] } = await response.json();
         if (stopped) return;
         if (!data.length) return reconnect("Feed error");
-        const snapshot = data.map(({ symbol, name, price }) => ({
-          symbol,
-          name,
-          points: [{ price, time: Date.now() }],
-        }));
-        setStocks((previous) => (previous.length ? previous : snapshot));
+        // Re-fetch on reconnect to recover ticks missed during the disconnect.
+        setStocks(data);
         const socket = new WebSocket(api.replace(/^http/, "ws") + "/ws");
         ws = socket;
         socket.onopen = () => {
