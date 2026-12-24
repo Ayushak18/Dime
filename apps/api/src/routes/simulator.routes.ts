@@ -6,11 +6,15 @@ const router = Router();
 
 const VALID_MODES: SimulatorMode[] = ["normal", "high-volatility", "crash"];
 
-router.get("/simulator/mode", (_req, res) => {
-  res.json({ status: "ok", data: { mode: getMode() } });
+router.get("/simulator/mode", async (_req, res) => {
+  try {
+    res.json({ status: "ok", data: { mode: await getMode() } });
+  } catch {
+    res.status(503).json({ status: "error", message: "Simulator mode unavailable" });
+  }
 });
 
-router.post("/simulator/mode", requireAuth, (req, res) => {
+router.post("/simulator/mode", requireAuth, async (req, res) => {
   const { mode } = req.body;
 
   if (!VALID_MODES.includes(mode)) {
@@ -20,7 +24,11 @@ router.post("/simulator/mode", requireAuth, (req, res) => {
     });
   }
 
-  setMode(mode);
+  try {
+    await setMode(mode);
+  } catch {
+    return res.status(503).json({ status: "error", message: "Simulator mode unavailable" });
+  }
   res.json({ status: "ok", data: { mode } });
 });
 

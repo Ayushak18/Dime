@@ -1,19 +1,22 @@
+import { redis } from "../lib/redis.ts";
 import prisma from "../lib/prisma.ts";
 import { nextPrice, type SimulatorMode } from "./price.ts";
 
 export type { SimulatorMode };
 
-let currentMode: SimulatorMode = "normal";
+const modeKey = "dime:simulator:mode";
 
-export function getMode() {
-  return currentMode;
+export async function getMode(client = redis): Promise<SimulatorMode> {
+  const mode = await client.get(modeKey);
+  return mode === "crash" || mode === "high-volatility" ? mode : "normal";
 }
 
-export function setMode(mode: SimulatorMode) {
-  currentMode = mode;
+export async function setMode(mode: SimulatorMode) {
+  await redis.set(modeKey, mode);
 }
 
-export async function tick() {
+export async function tick(client = redis) {
+  const currentMode = await getMode(client);
   const stocks = await prisma.stock.findMany();
 
   // Keep the scheduler busy until every write finishes, even when one fails.
@@ -23,7 +26,7 @@ export async function tick() {
       const updatedAt = new Date();
       // Prisma commits both writes together, independently for each symbol.
       return prisma.stock.update({
-        where: { id: stock.id },
+        where: { id: stock.id, updatedAt: stock.updatedAt },
         data: {
           priceCents,
           updatedAt,
