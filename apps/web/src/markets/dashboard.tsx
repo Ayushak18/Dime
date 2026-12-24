@@ -6,10 +6,23 @@ import { previewStocks } from "./demo";
 import { PriceChart } from "./price-chart";
 import { StockCard } from "./stock-card";
 import type { Stock } from "./prices";
+import type { Connection } from "./use-market";
+
+type Status = Connection | "Demo data";
+
+export function ConnectionIndicator({ status }: { status: Status }) {
+  const tone =
+    status === "Live" ? "online" : status === "Demo data" ? "demo" : "pending";
+  return (
+    <span role="status" className={"status " + tone}>
+      {status === "Live" ? "Simulator live" : status}
+    </span>
+  );
+}
 
 type Props = {
   stocks?: Stock[];
-  status?: string;
+  status?: Status;
   accountId?: string;
   accountControl?: React.ReactNode;
 };
@@ -135,15 +148,7 @@ export function Dashboard({
             />
             {!query && <kbd>/</kbd>}
           </label>
-          <span
-            role="status"
-            className={
-              "status " +
-              (demo ? "demo" : status === "Live" ? "online" : "pending")
-            }
-          >
-            {status === "Live" ? "Simulator live" : status}
-          </span>
+          <ConnectionIndicator status={status} />
           {accountControl}
         </div>
       </header>
@@ -191,6 +196,16 @@ export function Dashboard({
                 <button onClick={() => setWatching(false)}>
                   Browse markets
                 </button>
+              </>
+            ) : status === "Offline" ? (
+              <>
+                <h2>You’re offline</h2>
+                <p>We’ll retry automatically when your connection returns.</p>
+              </>
+            ) : status === "Feed error" ? (
+              <>
+                <h2>Prices unavailable</h2>
+                <p>We couldn’t load stock prices. Retrying automatically.</p>
               </>
             ) : (
               <>
