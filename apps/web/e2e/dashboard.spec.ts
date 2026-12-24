@@ -10,7 +10,12 @@ test("inspect a stock and persist a filtered watchlist", async ({
     fullPage: true,
   });
   await expect(page.getByText("Demo data")).toBeVisible();
+  const selectedLine = page.locator(
+    ".quote[aria-pressed=true] .spark polyline",
+  );
+  await expect(selectedLine).toHaveCSS("stroke", "rgb(0, 130, 96)");
   await page.getByRole("button", { name: /MSFT Microsoft/ }).click();
+  await expect(selectedLine).toHaveCSS("stroke", "rgb(211, 54, 89)");
   await expect(page.getByRole("heading", { name: /Microsoft/ })).toBeVisible();
   await page.getByRole("button", { name: "1W" }).click();
   await expect(page.getByText("Period stats")).toBeVisible();
@@ -55,11 +60,12 @@ test("mobile search and signup controls fit the viewport", async ({
 test("sign in, subscribe and replace the demo with live quotes", async ({
   page,
 }) => {
+  const email = "test.dashboard.notifications@example.test";
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     const data = path.endsWith("/stocks")
       ? [{ symbol: "AAPL", name: "Apple Inc.", price: 100 }]
-      : { id: "test", email: "test@example.test" };
+      : { id: "test", email };
     return route.fulfill({ json: { status: "ok", data } });
   });
   await page.routeWebSocket("**/api/v1/ws", (ws) => {
@@ -86,13 +92,60 @@ test("sign in, subscribe and replace the demo with live quotes", async ({
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill("test@example.test");
+  await dialog.getByLabel("Email").fill(email);
   await dialog.getByLabel("Password").fill("test-password");
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Simulator live")).toBeVisible();
   await expect(page.getByRole("article")).toContainText("$101.00");
   await expect(page.getByText("Volume")).toHaveCount(0);
-  await page.getByText("TE", { exact: true }).click();
+  await page.getByLabel("Account", { exact: true }).click();
+  const address = page.getByText(email, { exact: true });
+  await expect(address).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  expect(await address.evaluate((el) => el.getClientRects().length)).toBe(1);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(address).toBeInViewport({ ratio: 1 });
+  expect(await address.evaluate((el) => el.getClientRects().length)).toBe(2);
   await page.getByText("Sign out").click();
   await expect(page.getByText("Demo data")).toBeVisible();
+});
+
+test("retry a failed market snapshot without losing the account", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("dime:signed-in", "1"));
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      json: { data: { id: "test", email: "test@example.test" } },
+    }),
+  );
+  let available = false;
+  await page.route("**/api/v1/stocks", (route) =>
+    available
+      ? route.fulfill({
+          json: { data: [{ symbol: "AAPL", name: "Apple Inc.", price: 100 }] },
+        })
+      : route.fulfill({ status: 503 }),
+  );
+  await page.routeWebSocket("**/api/v1/ws", (ws) => {
+    ws.onMessage(() =>
+      ws.send(
+        JSON.stringify({
+          type: "prices",
+          data: [
+            {
+              symbol: "AAPL",
+              price: 102,
+              updatedAt: new Date(Date.now() + 3000).toISOString(),
+            },
+          ],
+        }),
+      ),
+    );
+  });
+  await page.goto("/");
+  await expect(page.getByText("Prices unavailable")).toBeVisible();
+  available = true;
+  await expect(page.getByText("Simulator live")).toBeVisible();
+  await expect(page.getByRole("article")).toContainText("$102.00");
 });

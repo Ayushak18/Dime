@@ -3,7 +3,8 @@ import { appendQuotes, type Stock } from "./prices";
 
 const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
 export type Account = { id: string; email: string };
-export type Connection = "Connecting" | "Live" | "Reconnecting" | "Delayed";
+export type Connection =
+  "Connecting" | "Live" | "Reconnecting" | "Delayed" | "Offline" | "Feed error";
 
 export class Unauthorized extends Error {}
 
@@ -53,10 +54,10 @@ export function useMarket(account: Account | null, expire: () => void) {
       if (lastTick && Date.now() - lastTick > 12000) setStatus("Delayed");
     }, 3000);
 
-    function reconnect() {
+    function reconnect(reason: Connection = "Reconnecting") {
       if (stopped) return;
       lastTick = 0;
-      setStatus("Reconnecting");
+      setStatus(navigator.onLine ? reason : "Offline");
       retry = setTimeout(connect, Math.min(30000, 1000 * 2 ** failures++));
     }
 
@@ -71,7 +72,7 @@ export function useMarket(account: Account | null, expire: () => void) {
         }: { data: { symbol: string; name: string; price: number }[] } =
           await response.json();
         if (stopped) return;
-        if (!data.length) return reconnect();
+        if (!data.length) return reconnect("Feed error");
         const snapshot = data.map(({ symbol, name, price }) => ({
           symbol,
           name,
@@ -114,7 +115,7 @@ export function useMarket(account: Account | null, expire: () => void) {
           reconnect();
         };
       } catch {
-        reconnect();
+        reconnect("Feed error");
       }
     }
     void connect();

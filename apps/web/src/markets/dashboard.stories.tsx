@@ -19,3 +19,23 @@ export const Delayed: Story = {
 export const Reconnecting: Story = {
   args: { accountId: "storybook", status: "Reconnecting", stocks: [] },
 };
+export const Offline: Story = {
+  args: { accountId: "storybook", status: "Offline", stocks: [] },
+};
+export const FeedError: Story = {
+  args: { accountId: "storybook", status: "Feed error", stocks: [] },
+};
+export const EmptyWatchlist: Story = {
+  args: { accountId: "storybook-empty", status: "Live", stocks: previewStocks },
+  beforeEach() {
+    localStorage.removeItem("dime:watchlist:storybook-empty");
+  },
+  async play({ canvas, userEvent }) {
+    await userEvent.click(canvas.getByRole("button", { name: "Watchlist" }));
+  },
+};
+export const NoResults: Story = {
+  async play({ canvas, userEvent }) {
+    await userEvent.type(canvas.getByRole("searchbox"), "XYZ");
+  },
+};
