@@ -1,0 +1,98 @@
+import { test, expect } from "@playwright/test";
+
+test("inspect a stock and persist a filtered watchlist", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: info.outputPath("dashboard.png"),
+    fullPage: true,
+  });
+  await expect(page.getByText("Demo data")).toBeVisible();
+  await page.getByRole("button", { name: /MSFT Microsoft/ }).click();
+  await expect(page.getByRole("heading", { name: /Microsoft/ })).toBeVisible();
+  await page.getByRole("button", { name: "1W" }).click();
+  await expect(page.getByText("Period stats")).toBeVisible();
+  await page.getByRole("slider").press("ArrowLeft");
+  await expect(page.getByRole("slider")).toHaveAttribute(
+    "aria-valuenow",
+    "155",
+  );
+  await page.getByRole("button", { name: "Add MSFT to watchlist" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Watchlist", exact: true }).click();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page
+    .getByRole("button", { name: "Remove MSFT from watchlist" })
+    .click();
+  await expect(page.getByText("Your watchlist is empty")).toBeVisible();
+});
+
+test("mobile search and signup controls fit the viewport", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: info.outputPath("dashboard.png"),
+    fullPage: true,
+  });
+  await page.getByRole("searchbox").fill("alphabet");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName(
+    "Create your account",
+  );
+});
+
+test("sign in, subscribe and replace the demo with live quotes", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const data = path.endsWith("/stocks")
+      ? [{ symbol: "AAPL", name: "Apple Inc.", price: 100 }]
+      : { id: "test", email: "test@example.test" };
+    return route.fulfill({ json: { status: "ok", data } });
+  });
+  await page.routeWebSocket("**/api/v1/ws", (ws) => {
+    ws.onMessage((message) => {
+      expect(JSON.parse(String(message))).toEqual({
+        type: "subscribe",
+        symbols: ["AAPL"],
+      });
+      ws.send(
+        JSON.stringify({
+          type: "prices",
+          data: [
+            {
+              symbol: "AAPL",
+              price: 101,
+              updatedAt: new Date(Date.now() + 3000).toISOString(),
+            },
+          ],
+        }),
+      );
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Email").fill("test@example.test");
+  await dialog.getByLabel("Password").fill("test-password");
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Simulator live")).toBeVisible();
+  await expect(page.getByRole("article")).toContainText("$101.00");
+  await expect(page.getByText("Volume")).toHaveCount(0);
+  await page.getByText("TE", { exact: true }).click();
+  await page.getByText("Sign out").click();
+  await expect(page.getByText("Demo data")).toBeVisible();
+});

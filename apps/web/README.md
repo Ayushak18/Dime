@@ -1,36 +1,16 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dime dashboard
 
-## Getting Started
+Run `npm run dev` from the repository root to start the web app and API. Open http://localhost:3000. Guests can explore fixed demo data without the API by running `npm run dev` from this directory.
 
-First, run the development server:
+Sign in or register to load the stock snapshot and subscribe to the simulator. Live charts keep the latest 1,200 observations per symbol in memory. Reloading starts a new chart. Historical ranges and volume are demo-only. Watchlists are saved in local storage separately for each account and the demo.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+The default API is `http://localhost:4000/api/v1`. To change it, set `NEXT_PUBLIC_API_URL` before building, including the version path without a trailing slash. Set the API’s `WEB_ORIGIN` to the web origin. Use the same hostname for both services so cookies reach the WebSocket.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Development checks
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Run these commands in `apps/web`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `npm run storybook` opens isolated component examples on port 6006.
+- `npm run build-storybook` builds the static examples.
+- `npm run lint` and `npm run typecheck` check the source.
+- Install Chromium once with `npx playwright install --only-shell chromium`. Run `npm run build` followed by `npm run test:e2e`. Playwright starts a local production server on port 3137 and mocks the API and WebSocket. Desktop and mobile screenshots go into `test-results`.
