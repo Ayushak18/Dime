@@ -14,3 +14,11 @@ Run these commands in `apps/web`.
 - `npm run build-storybook` builds the static examples.
 - `npm run lint` and `npm run typecheck` check the source.
 - Install Chromium once with `npx playwright install --only-shell chromium`. Run `npm run build` followed by `npm run test:e2e`. Playwright starts a local production server on port 3137 and mocks the API and WebSocket. Desktop and mobile screenshots go into `test-results`.
+
+## Visual checks
+
+Run `npm run build-storybook` followed by `npm run test:visual` in `apps/web`. The tests use Python 3 to serve the static build on loopback port 6137. Playwright opens each story in Chromium and compares selected views with the PNGs in `visual/baselines`. The date, timezone, language and viewport are fixed for repeatability.
+
+The baselines were captured on Apple Silicon macOS. GitHub Actions uses a macOS runner for these checks. Other platforms can still check rendering with `npm run test:visual -- --ignore-snapshots`.
+
+When an image changes, inspect the expected, actual and difference images in `test-results/visual` or the CI artifact `storybook-differences`. For intentional changes, rebuild Storybook and regenerate only the affected story on macOS, for example with `npm run test:visual -- --update-snapshots -g markets-stock-card--selected`. Review the image before committing it. CI never updates the reference images.

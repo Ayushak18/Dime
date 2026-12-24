@@ -167,10 +167,10 @@ From this phase onward, include relevant tests with every feature and a regressi
 ### Phase 5 — Dashboard and Storybook
 
 - [x] **5.1** Set up Storybook in `apps/web` with the dashboard’s shared styles, typography and colours.
-- [ ] **5.2** Build stock cards, charts, the watchlist and the connection indicator in isolation. Use fixed sample data to preview rising and falling prices, loading, empty, error and offline states.
+- [x] **5.2** Build stock cards, charts, the watchlist and the connection indicator in isolation. Use fixed sample data to preview rising and falling prices, loading, empty, error and offline states.
 - [x] **5.3** Connect the dashboard to the API and WebSocket feed. Keep stories independent of the running backend.
 - [x] **5.4** Build Storybook and run Playwright dashboard flows in CI.
-- [ ] **5.5** Add visual regression comparisons in CI.
+- [x] **5.5** Compare [Storybook screenshots](apps/web/README.md#visual-checks) in CI and upload differences on failure.
 
 ## License
 
