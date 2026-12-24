@@ -1,19 +1,26 @@
 import { createServer } from "node:http";
 import app from "./app.ts";
-import { startSimulator } from "./schedulers/simulator.scheduler.ts";
-import { tick } from "./services/simulator.service.ts";
+import prisma from "./lib/prisma.ts";
+import { redis } from "./lib/redis.ts";
+import { subscribePrices } from "./services/price-bus.ts";
 import { attachPriceFeed } from "./ws/price-feed.ts";
 
-const PORT = 4000;
-const SIMULATOR_TICK_INTERVAL_MS = 3000;
-
+const port = Number(process.env.PORT ?? 4000);
 const server = createServer(app);
 const feed = attachPriceFeed(server);
 
-server.listen(PORT, () => {
-  console.log(`API server running on http://localhost:${PORT}`);
+await redis.connect();
+const subscriber = await subscribePrices(feed);
+server.listen(port, () => console.log(`API server running on http://localhost:${port}`));
 
-  startSimulator(async () => {
-    feed.publish(await tick());
-  }, SIMULATOR_TICK_INTERVAL_MS);
-});
+function shutdown() {
+  subscriber.disconnect();
+  feed.close();
+  server.close(async () => {
+    redis.disconnect();
+    await prisma.$disconnect();
+  });
+}
+
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);

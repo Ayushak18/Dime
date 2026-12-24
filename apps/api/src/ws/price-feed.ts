@@ -127,6 +127,9 @@ export function attachPriceFeed(server: Server) {
         if (data.length) send(ws, { type: "prices", data });
       }
     },
+    reconnectClients() {
+      for (const ws of clients.keys()) ws.close(1012, "Price feed restored");
+    },
     close() {
       server.off("upgrade", upgrade);
       clearInterval(heartbeat);

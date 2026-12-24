@@ -3,10 +3,14 @@ import { createServer } from "node:http";
 import { WebSocket } from "ws";
 import { execFileSync } from "node:child_process";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { GenericContainer, type StartedTestContainer } from "testcontainers";
+import type { Redis } from "ioredis";
 import jwt from "jsonwebtoken";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
+let cache: StartedTestContainer;
+let redis: Redis;
 let db: StartedPostgreSqlContainer;
 let prisma: typeof import("../src/lib/prisma.ts").default;
 let app: typeof import("../src/app.ts").default;
@@ -14,6 +18,10 @@ let simulator: typeof import("../src/services/simulator.service.ts");
 
 beforeAll(async () => {
   db = await new PostgreSqlContainer("postgres:16").withDatabase("dime_test").start();
+  cache = await new GenericContainer("redis:7-alpine").withExposedPorts(6379).start();
+  vi.stubEnv("REDIS_URL", `redis://${cache.getHost()}:${cache.getMappedPort(6379)}`);
+  redis = (await import("../src/lib/redis.ts")).redis;
+  await redis.connect();
   vi.stubEnv("DATABASE_URL", db.getConnectionUri());
   vi.stubEnv("WEB_ORIGIN", "http://localhost:3000");
   execFileSync(process.execPath, [
@@ -32,14 +40,15 @@ afterAll(async () => {
     await prisma?.$disconnect();
   } finally {
     vi.unstubAllEnvs();
-    await db?.stop();
+    redis?.disconnect();
+    await Promise.all([db?.stop(), cache?.stop()]);
   }
 }, 30_000);
 
 beforeEach(async () => {
   await prisma.user.deleteMany();
   await prisma.stock.deleteMany();
-  simulator.setMode("normal");
+  await simulator.setMode("normal");
 });
 
 const api = "/api/v1";
@@ -152,7 +161,7 @@ it("persists the result of a crash tick for every stock", async () => {
     { symbol: "A", name: "Alpha", priceCents: 10000 },
     { symbol: "B", name: "Beta", priceCents: 20000 },
   ] });
-  simulator.setMode("crash");
+  await simulator.setMode("crash");
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
   try {
     await simulator.tick();
@@ -173,7 +182,7 @@ it("keeps a rejected stock at its previous price while persisting other updates"
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
   try {
-    simulator.setMode("crash");
+    await simulator.setMode("crash");
     const quotes = await simulator.tick();
     expect(quotes).toEqual([{ symbol: "B", price: 199, updatedAt: expect.any(Date) }]);
     expect(log).toHaveBeenCalledWith("Price update failed for A:", expect.anything());
@@ -196,6 +205,7 @@ async function startFeed() {
   if (!address || typeof address === "string") throw new Error("Missing test port");
   return {
     url: `ws://127.0.0.1:${address.port}/api/v1/ws`,
+    feed,
     publish: feed.publish,
     close() {
       feed.close();
@@ -366,4 +376,78 @@ it("isolates watchlists and makes repeated saves and removals safe", async () =>
   await client.delete(path + "/X").expect(204);
   await client.delete(path + "/X").expect(204);
   await client.get(path).expect(200, { status: "ok", data: [] });
+});
+
+it("fans one committed tick out to two API servers and recovers a dropped subscriber", async () => {
+  const { createProducer, subscribePrices } = await import("../src/services/price-bus.ts");
+  const { createRedis } = await import("../src/lib/redis.ts");
+  const first = await startFeed();
+  const second = await startFeed();
+  const publisher = createRedis();
+  const backup = createRedis();
+  const sockets: WebSocket[] = [];
+  const subscribers: Redis[] = [];
+  const token = jwt.sign({ userId: "test" }, process.env.JWT_SECRET!, { expiresIn: 60 });
+  async function connect(url: string) {
+    const ws = new WebSocket(url, { headers: { cookie: "accessToken=" + token } });
+    sockets.push(ws);
+    await once(ws, "open");
+    ws.send(JSON.stringify({ type: "subscribe", symbols: ["AAPL"] }));
+    expect(await readMessage(ws)).toEqual({ type: "subscriptions", symbols: ["AAPL"] });
+    return ws;
+  }
+  try {
+    await prisma.stock.create({ data: { symbol: "AAPL", name: "Apple", priceCents: 10000 } });
+    await Promise.all([publisher.connect(), backup.connect()]);
+    subscribers.push(await subscribePrices(first.feed));
+    subscribers.push(await subscribePrices(second.feed));
+    const a = await connect(first.url);
+    const b = await connect(second.url);
+    await simulator.setMode("crash");
+    expect(await simulator.getMode(publisher)).toBe("crash");
+    const primaryTick = createProducer(publisher);
+    const backupTick = createProducer(backup);
+    const frames = Promise.all([readMessage(a), readMessage(b)]);
+    await primaryTick();
+    await backupTick();
+    const [one, two] = await frames;
+    expect(one).toEqual(two);
+    const rows = await prisma.stockPrice.findMany();
+    expect(rows).toHaveLength(1);
+    expect(one).toEqual({ type: "prices", data: [{
+      symbol: "AAPL", price: rows[0].priceCents / 100, updatedAt: rows[0].recordedAt.toISOString(),
+    }] });
+
+    const closed = once(b, "close", { signal: AbortSignal.timeout(3000) });
+    subscribers[1].disconnect(true);
+    expect((await closed)[0]).toBe(1012);
+    const reconnected = await connect(second.url);
+    // Simulate a stopped leader without waiting for the full 12-second lease.
+    await redis.pexpire("dime:simulator:owner", 1);
+    await vi.waitFor(async () => expect(await redis.exists("dime:simulator:owner")).toBe(0));
+    const resumed = Promise.all([readMessage(a), readMessage(reconnected)]);
+    await backupTick();
+    await primaryTick();
+    const [next, recovered] = await resumed;
+    expect(recovered).toEqual(next);
+    expect(await prisma.stockPrice.count()).toBe(2);
+  } finally {
+    for (const ws of sockets) ws.terminate();
+    for (const subscriber of subscribers) subscriber.disconnect();
+    publisher.disconnect();
+    backup.disconnect();
+    first.close();
+    second.close();
+  }
+}, 15_000);
+
+it("reports mode storage failures without pretending a mode was saved", async () => {
+  const { client } = await login();
+  const write = vi.spyOn(redis, "set").mockRejectedValueOnce(new Error("Redis offline"));
+  try {
+    await client.post(modeUrl).send({ mode: "crash" }).expect(503);
+    await client.get(modeUrl).expect(200, { status: "ok", data: { mode: "normal" } });
+  } finally {
+    write.mockRestore();
+  }
 });
