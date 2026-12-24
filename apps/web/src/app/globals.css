@@ -67,7 +67,6 @@ dl div {
   gap: 8px;
 }
 .logo svg,
-.blue,
 .market nav button[aria-pressed="true"],
 .star[aria-pressed="true"] {
   color: var(--blue);
@@ -475,7 +474,8 @@ dialog p {
   z-index: 4;
   background: white;
   box-shadow: 0 8px 30px #23395d20;
-  max-width: 280px;
+  width: max-content;
+  max-width: min(400px, 92vw);
   padding: 20px;
   border: 1px solid var(--line);
   border-radius: 16px;

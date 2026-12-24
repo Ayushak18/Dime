@@ -90,7 +90,7 @@ export function StockCard({ stock, selected, saved, onSelect, onSave }: Props) {
         </span>
         <svg
           aria-hidden
-          className={"spark " + (selected ? "blue" : movement.tone)}
+          className={"spark " + movement.tone}
           viewBox="0 0 120 60"
           preserveAspectRatio="none"
         >
