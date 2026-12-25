@@ -12,13 +12,13 @@ Early-stage, actively being built. So far:
 - Redis Pub/Sub distributes confirmed prices to authenticated WebSocket subscribers across API instances
 - [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator history and account watchlists
 
-Signed-in users can place simulated market, limit, stop and stop-limit orders, cancel unfilled shares, view executions and track portfolio P&L. Kafka and deployment are planned.
+Signed-in users can place simulated market, limit, stop and stop-limit orders, cancel unfilled shares, view executions and track portfolio P&L. Local Kafka infrastructure is ready for development. Trading events are not published yet.
 
 ## Tech stack
 
 - **API** — Node, Express 5, TypeScript (native ESM), Prisma, PostgreSQL
 - **Web** — Next.js (App Router), React Compiler, Tailwind
-- **Infra (local)** — Docker Compose (Postgres and Redis)
+- **Infra (local)** — Docker Compose (PostgreSQL, Redis and Apache Kafka in KRaft mode)
 - **Auth** — JWT access tokens + rotating refresh tokens, both as `httpOnly` cookies
 
 ## Architecture at a glance
@@ -43,7 +43,7 @@ cp -n .env.example .env
 cp -n apps/api/.env.example apps/api/.env
 ```
 
-**2. Start PostgreSQL and Redis**
+**2. Start PostgreSQL, Redis and Kafka**
 ```bash
 docker compose up -d --wait
 ```
@@ -53,6 +53,7 @@ docker compose up -d --wait
 npm ci
 npm ci --prefix apps/api
 npm ci --prefix apps/web
+npm run kafka:setup --prefix apps/api
 ```
 
 **4. Apply migrations and seed data:**
@@ -273,6 +274,34 @@ Set a buy stop above the current quote or a sell stop below it. For example, wit
 **Activity** shows waiting stops, active limits, fills and cancellation reasons. Waiting orders do not participate in matching. A triggered limit receives queue priority at activation. Selling reserves shares. Buying reserves cash at the limit if provided, otherwise at the stop. A market buy triggered above its reservation can use additional free cash. If that is insufficient, the order is cancelled without consuming other reservations.
 
 In Postman, run **Login** and **List Stocks**, then open **Stop Orders**. Adjust the example buy stop above the latest quote. Each placement saves its own order ID for cancellation. A retry with the original key returns the existing order, including its current status.
+
+### Phase 10.1 — Local Kafka
+
+The official Apache Kafka 4.4.0 image runs one combined KRaft broker and controller. The host listener is bound to `127.0.0.1:9092`. A client inside the Compose network can use `KAFKA_BROKERS=kafka:29092`. Both listeners use plaintext for local development. A single replica provides no failover.
+
+From the repository root, with API dependencies installed, run
+
+```bash
+docker compose up -d --wait kafka
+npm run kafka:setup --prefix apps/api
+npm run kafka:smoke --prefix apps/api
+```
+
+Setup creates missing topics and checks their partition and replica counts. Each new topic has three partitions, one replica and a 24-hour retention setting. Kafka cleans up old segments periodically, so expiry is approximate. Automatic topic creation is disabled.
+
+| Topic | Purpose |
+|---|---|
+| `dime.orders.v1` | Reserved for order events |
+| `dime.trades.v1` | Reserved for execution events |
+| `dime.smoke.v1` | Test messages only |
+
+The smoke test publishes one unique event, disconnects the producer and reads the event with a fresh consumer group. Compare the ID, partition and offset on the Published and Received lines. To replay without publishing again, replace `EVENT_ID` below with that ID.
+
+```bash
+npm run kafka:smoke --prefix apps/api -- EVENT_ID
+```
+
+The named `dime_kafka_data` volume preserves records across container recreation. Keep the cluster ID stable. Avoid volume removal commands, which can also erase local PostgreSQL data. The API and simulator still work without Kafka. To run just their dependencies, use `docker compose up -d --wait postgres redis`.
 
 ## License
 
