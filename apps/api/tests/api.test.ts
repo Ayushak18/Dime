@@ -537,3 +537,119 @@ it("backfills a pre-existing user once and preserves a changed balance on retry"
   expect(result.exitCode, result.output).toBe(0);
   expect(result.output.trim().split(/\s+/)).toEqual(["10000000", "1234", "10000000"]);
 });
+
+const ordersUrl = api + "/orders";
+const tradesUrl = api + "/trades";
+const holdingsUrl = api + "/holdings";
+const buy = { symbol: "AAPL", side: "BUY", quantity: 2 };
+const sell = { ...buy, side: "SELL" };
+
+async function tradingAccount(priceCents = 15000) {
+  const { client } = await login();
+  const stock = await prisma.stock.create({ data: { symbol: "AAPL", name: "Apple", priceCents } });
+  const submit = (key: string, body: object) =>
+    client.post(ordersUrl).set("Idempotency-Key", key).send(body);
+  const quote = (priceCents: number) =>
+    prisma.stock.update({ where: { id: stock.id }, data: { priceCents } });
+  return { client, submit, quote };
+}
+
+it("buys at the stored quote and maintains weighted costs through partial and full sales", async () => {
+  const { client, submit, quote } = await tradingAccount();
+  const first = await submit("first", buy).expect(201);
+  const trade = first.body.data.trades[0];
+  expect(trade).toMatchObject({ priceCents: 15000, quantity: 2 });
+  expect((await client.get(walletPath)).body.data.balanceCents).toBe("9970000");
+  await quote(18001);
+  await submit("second", { ...buy, quantity: 1 }).expect(201);
+  await quote(20000);
+  await submit("third", { ...sell, quantity: 1 }).expect(201);
+  expect((await client.get(holdingsUrl)).body.data).toEqual([
+    { symbol: "AAPL", quantity: 2, costBasisCents: "32001", averagePriceCents: "16001" },
+  ]);
+  await submit("fourth", sell).expect(201);
+  await client.get(holdingsUrl).expect(200, { status: "ok", data: [] });
+  expect((await client.get(walletPath)).body.data.balanceCents).toBe("10011999");
+  const history = (await client.get(transactionsPath)).body.data;
+  expect(history.map((row: { amountCents: string }) => row.amountCents))
+    .toEqual(["40000", "20000", "-18001", "-30000", "10000000"]);
+  expect(history[3].tradeId).toBe(trade.id);
+  expect((await client.get(ordersUrl)).body.data).toHaveLength(4);
+  expect((await client.get(tradesUrl)).body.data).toContainEqual(expect.objectContaining({
+    id: trade.id, orderId: first.body.data.id, priceCents: 15000,
+  }));
+});
+
+it("executes concurrent retries once and replays the original price after a tick", async () => {
+  const { submit, quote } = await tradingAccount();
+  const responses = await Promise.all([submit("repeat", buy), submit("repeat", buy)]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+  expect(responses[0].body).toEqual(responses[1].body);
+  await quote(30000);
+  await submit("repeat", buy).expect(200, responses[0].body);
+  await submit("repeat", sell).expect(409);
+  expect(await prisma.trade.count()).toBe(1);
+  expect(await prisma.walletTransaction.count()).toBe(2);
+});
+
+it("serializes competing buys and sells without overspending or short selling", async () => {
+  const { submit, client } = await tradingAccount(5000000);
+  for (const order of [buy, sell]) {
+    const pair = await Promise.all([submit(order.side + "-1", order), submit(order.side + "-2", order)]);
+    expect(pair.map(r => r.status).sort()).toEqual([201, 409]);
+    expect((await client.get(walletPath)).body.data.balanceCents)
+      .toBe(order.side === "BUY" ? "0" : "10000000");
+  }
+  expect(await prisma.order.count()).toBe(2);
+  expect(await prisma.trade.count()).toBe(2);
+  expect(await prisma.holding.count()).toBe(0);
+  expect(await prisma.walletTransaction.count()).toBe(3);
+});
+
+it("rejects invalid orders, client prices and anonymous requests", async () => {
+  const { submit, client } = await tradingAccount();
+  for (const path of [ordersUrl, tradesUrl, holdingsUrl]) await request(app).get(path).expect(401);
+  await request(app).post(ordersUrl).send(buy).expect(401);
+  await client.post(ordersUrl).send(buy).expect(400);
+  for (const change of [{ priceCents: 1 }, { side: "SHORT" }, { quantity: 0 }, { quantity: -1 },
+    { quantity: 1.2 }, { quantity: "1" }, { quantity: 2147483648 }, { userId: "other" }]) {
+    await submit("bad", { ...buy, ...change }).expect(400);
+  }
+  await submit("unknown", { ...buy, symbol: "NONE" }).expect(404);
+  await submit("expensive", { ...buy, quantity: 2147483647 }).expect(409);
+  await submit("short", sell).expect(409);
+  expect(await prisma.order.count()).toBe(0);
+  expect(await prisma.walletTransaction.count()).toBe(1);
+});
+
+it("scopes order keys, positions and history to authenticated users", async () => {
+  const { submit } = await tradingAccount();
+  await submit("same", buy).expect(201);
+  const other = request.agent(app);
+  const account = { ...credentials, email: "another@example.test" };
+  await other.post(auth + "/signup").send(account).expect(201);
+  await other.post(auth + "/login").send(account).expect(200);
+  for (const path of [ordersUrl, tradesUrl, holdingsUrl]) {
+    await other.get(path).expect(200, { status: "ok", data: [] });
+  }
+  await other.post(ordersUrl).set("Idempotency-Key", "same").send(buy).expect(201);
+  expect(await prisma.order.count()).toBe(2);
+});
+
+it("rolls back wallet, position, order and fill if the ledger fails", async () => {
+  const { executeOrder } = await import("../src/services/order.service.ts");
+  const { submit } = await tradingAccount();
+  const wallet = await prisma.wallet.findFirstOrThrow();
+  await prisma.$executeRaw`ALTER TABLE "WalletTransaction" ADD CONSTRAINT reject_trade CHECK ("tradeId" IS NULL)`;
+  try {
+    await expect(executeOrder(wallet.userId, { ...buy, side: "BUY", key: "rollback" })).rejects.toThrow();
+    expect(await prisma.wallet.findFirst()).toEqual(wallet);
+    expect(await prisma.holding.count()).toBe(0);
+    expect(await prisma.order.count()).toBe(0);
+    expect(await prisma.trade.count()).toBe(0);
+    expect(await prisma.walletTransaction.count()).toBe(1);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "WalletTransaction" DROP CONSTRAINT reject_trade`;
+  }
+  await submit("rollback", buy).expect(201);
+});
