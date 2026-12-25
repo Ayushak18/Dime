@@ -12,7 +12,7 @@ Early-stage, actively being built. So far:
 - Redis Pub/Sub distributes confirmed prices to authenticated WebSocket subscribers across API instances
 - [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator history and account watchlists
 
-Signed-in users can place simulated market orders, view execution history and track portfolio P&L. The matching engine, Kafka and deployment are planned.
+Signed-in users can place simulated market, limit, stop and stop-limit orders, cancel unfilled shares, view executions and track portfolio P&L. Kafka and deployment are planned.
 
 ## Tech stack
 
@@ -108,8 +108,10 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 | GET | `/api/v1/health` | Health check |
 | GET | `/api/v1/wallet` | Signed-in user's simulated USD balance in cents |
 | GET | `/api/v1/wallet/transactions` | Latest 50 wallet entries, newest first |
-| POST | `/api/v1/orders` | Submit a simulated market buy or sell with an `Idempotency-Key` header |
-| GET | `/api/v1/orders` | Latest 50 filled orders and their trades |
+| POST | `/api/v1/orders` | Submit a simulated buy or sell with an `Idempotency-Key` header and optional `stopPriceCents` and `limitPriceCents` |
+| GET | `/api/v1/orders` | Latest 50 orders and their trades |
+| GET | `/api/v1/orders?status=open` | All waiting, open and partially filled orders for the signed-in user |
+| DELETE | `/api/v1/orders/:id` | Cancel the unfilled remainder of your order |
 | GET | `/api/v1/trades` | Latest 50 executions with price in cents |
 | GET | `/api/v1/portfolio` | Signed-in account value, positions, realized and unrealized P&L and returns |
 | GET | `/api/v1/holdings` | Open positions, total cost and rounded average cost in cents |
@@ -221,9 +223,9 @@ In Postman, run **Login**, **Wallet Balance**, then **Wallet Transactions**. Amo
 
 After migrating and regenerating the client as above, log in and open **Market Orders** in Postman. Run **Buy AAPL**, **Holdings**, **Sell AAPL**, **Order History** and **Trade History**. Check **Wallet Transactions** for the debit and credit linked by trade ID.
 
-Send `{"symbol":"AAPL","side":"BUY","quantity":2}` with `Idempotency-Key: demo-buy-1`. Use a different key for each intentional order. A new fill returns 201. Repeating a successful request returns 200 with the original fill, even after a price change. Reusing a successful key for different inputs returns 409. Rejected requests leave no order or reserved key.
+Send `{"symbol":"AAPL","side":"BUY","quantity":2}` with `Idempotency-Key: demo-buy-1`. Use a different key for each intentional order. A new order returns 201. Repeating a successful request returns 200 with the same order and its current fill status, even after a price change. Reusing a successful key for different inputs returns 409. Rejected requests leave no order or reserved key.
 
-Only whole shares are supported. The server uses the latest price stored in PostgreSQL, which may be stale if the simulator stops. Each order fills completely or fails. Insufficient cash or shares returns 409. A wallet row lock serializes orders for each account. The order, trade, position, wallet balance and ledger entry commit together. Partial sales retain proportional cost rounded to the nearest cent. Selling the last share removes the position.
+Only whole shares are supported. Market orders take available opposing limits at the stored quote or better and fill the remainder at that quote, which may be stale if the simulator stops. Each market order fills completely or fails. Insufficient cash or shares returns 409. A wallet row lock serializes orders for each account. The order, trade, position, wallet balance and ledger entry commit together. Partial sales retain proportional cost rounded to the nearest cent. Selling the last share removes the position.
 
 ### Phase 8.3 — Portfolio and P&L
 
@@ -237,9 +239,40 @@ Buying ten shares at $150 and holding them at $180 gives $300 of unrealized prof
 
 ### Phase 8.4 — Trading dashboard
 
-Sign in and wait for **Simulator live**. Select a stock on **Overview** or **Watchlist**, choose **Buy** or **Sell**, enter whole shares and review the estimate. Confirm to submit a simulated market order. The server uses the latest stored price, so the fill can differ from the estimate.
+Sign in and wait for **Simulator live**. Select a stock on **Overview** or **Watchlist**, choose **Buy** or **Sell**, enter whole shares and review the estimate. Confirm to submit a simulated market order. The actual fill can differ from the estimate.
 
 **Portfolio** shows current holdings and returns. Select a position to return to its chart. **Activity** shows executions from the latest 50 orders. If a response is lost, **Retry same order** reuses the order key while the ticket stays open. After closing or reloading, check Activity before submitting a new order.
+
+### Phase 9 — Matching and limit orders
+
+For an existing installation, run `npx prisma migrate deploy --config prisma7.config.ts` and `npm run db:generate` from `apps/api`. Restart the API and simulator worker.
+
+Select **Buy** or **Sell**, switch to **Limit**, enter the maximum purchase price or minimum sale price in USD, and review. Check **Activity → Open orders** to see fills or cancel the remaining quantity. The dashboard refreshes the account every three seconds while it has open orders. For a Postman walkthrough, run **Login**, then the requests in **Limit Orders** in sequence.
+
+Send `{"symbol":"AAPL","side":"BUY","quantity":3,"limitPriceCents":9950}` to reserve up to $298.50. The API uses integer cents. Omit both price fields for a market order. Reuse the key only to retry the same request. An order that would trade against its own account is rejected.
+
+- The engine loads the active book for one symbol into memory inside a PostgreSQL transaction. The stock row serializes changes for that symbol. Participant wallets lock in a consistent order across symbols. Resting orders survive restarts.
+- Buys take the cheapest eligible asks and sells take the highest eligible bids. Earlier sequence numbers win ties. Trades between users execute at the resting order's price. Any unfilled limit quantity stays open until matched or cancelled.
+- Each simulator tick supplies up to 100 shares per side per symbol at its new price. This is simulated liquidity. The price update, fills, positions and ledger entries commit together. The simulator remains the chart price source.
+- Open buys reserve their remaining quantity times the limit. Open sells reserve shares. The portfolio reports spendable cash and sellable shares separately from total assets. Cancelling releases the unused reservation and preserves all prior trades.
+- Orders move from `OPEN` to `PARTIALLY_FILLED`, `FILLED` or `CANCELLED`. Immediate fills can start at `FILLED`. Repeating a cancellation is safe. A filled order returns 409 on cancellation.
+
+### Phase 9.1 — Conditional orders
+
+The **Buy** and **Sell** tickets show a short explanation for each order type. All orders require a whole-share quantity. The dashboard accepts prices in USD and sends integer cents to the API.
+
+| Tab | Additional fields on POST /api/v1/orders | What happens |
+|---|---|---|
+| Market | None | Execute immediately at available simulated prices. |
+| Limit | `limitPriceCents` | Buy at or below the limit, or sell at or above it. |
+| Stop | `stopPriceCents` | Activate a market order when the simulator reaches or crosses the stop. The fill can be worse than the stop. |
+| Stop Limit | Both | Activate a limit order once. The order can remain open if the price moves past the limit. |
+
+Set a buy stop above the current quote or a sell stop below it. For example, with AAPL at $230, submit `{"symbol":"AAPL","side":"BUY","quantity":1,"stopPriceCents":25000,"limitPriceCents":25200}`. A tick at $260 activates the order. Without a qualifying seller, the order waits for $252 or less, even after a restart.
+
+**Activity** shows waiting stops, active limits, fills and cancellation reasons. Waiting orders do not participate in matching. A triggered limit receives queue priority at activation. Selling reserves shares. Buying reserves cash at the limit if provided, otherwise at the stop. A market buy triggered above its reservation can use additional free cash. If that is insufficient, the order is cancelled without consuming other reservations.
+
+In Postman, run **Login** and **List Stocks**, then open **Stop Orders**. Adjust the example buy stop above the latest quote. Each placement saves its own order ID for cancellation. A retry with the original key returns the existing order, including its current status.
 
 ## License
 
