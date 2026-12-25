@@ -355,9 +355,9 @@ h2 span {
   color: white;
   font-weight: 650;
 }
+.last[data-live="true"]::before,
 .last:after,
 .cursor i {
-  content: "";
   position: absolute;
   background: var(--blue);
   border-radius: 50%;
@@ -365,7 +365,33 @@ h2 span {
   height: 12px;
   right: 0;
   transform: translate(50%, -55%);
+}
+.last:after,
+.cursor i {
+  content: "";
   box-shadow: 0 0 0 4px #245eff18;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .last[data-live="true"]::before {
+    content: "";
+  }
+  .last[data-live="true"]::after {
+    background: transparent;
+    animation: price-pulse 1.6s ease-out infinite;
+  }
+}
+@keyframes price-pulse {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 3px #245eff40;
+  }
+  65% {
+    opacity: 0.68;
+    box-shadow: 0 0 0 11px #245eff00;
+  }
+  66% {
+    box-shadow: 0 0 0 3px #245eff00;
+  }
 }
 .cursor {
   position: absolute;

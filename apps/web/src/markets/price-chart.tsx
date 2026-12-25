@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { change, money, type Point, type Stock } from "./prices";
 import { demoSeries, demoVolume, periods, type Period } from "./demo";
 
 function Plot({
   points,
   period,
+  live,
 }: {
   points: Point[];
   period: Period | "Live";
+  live: boolean;
 }) {
   const [cursor, setCursor] = useState<number | null>(null);
   const values = points.map((p) => p.price);
@@ -21,6 +23,47 @@ function Plot({
     points.length === 1 ? 100 : (i / (points.length - 1)) * 100;
   const coords = values.map((v, i) => x(i) * 10 + "," + y(v) * 3).join(" ");
   const last = points.length - 1;
+  const target = y(values[last]);
+  const marker = useRef<HTMLSpanElement>(null);
+  const line = useRef<SVGPolylineElement>(null);
+  const area = useRef<SVGPolygonElement>(null);
+  const position = useRef(target);
+
+  // Move the marker, guide and final SVG vertex together without redrawing the
+  // entire price history on every frame. The label always shows the real quote.
+  useLayoutEffect(() => {
+    const dot = marker.current;
+    if (!dot) return;
+    const tip = line.current?.points.getItem(last);
+    const fillTip = area.current?.points.getItem(last + 1);
+    const start = position.current;
+    const move = (top: number) => {
+      position.current = top;
+      dot.style.top = top + "%";
+      if (tip) tip.y = top * 3;
+      if (fillTip) fillTip.y = top * 3;
+    };
+    if (
+      !live ||
+      start === target ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      move(target);
+      return;
+    }
+    move(start);
+    let began: number | undefined;
+    let frame: number;
+    function animate(now: number) {
+      began ??= now;
+      const t = Math.min(1, (now - began) / 380);
+      move(target + (start - target) * (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(animate);
+    }
+    frame = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frame);
+  }, [target, last, live, coords]);
+
   const index = Math.min(cursor ?? last, last);
   const format = new Intl.DateTimeFormat(
     "en-US",
@@ -95,10 +138,12 @@ function Plot({
               </linearGradient>
             </defs>
             <polygon
+              ref={area}
               points={"0,300 " + coords + " 1000,300"}
               fill="url(#fade)"
             />
             <polyline
+              ref={line}
               points={coords}
               fill="none"
               stroke="currentColor"
@@ -110,7 +155,12 @@ function Plot({
         ) : (
           <span className="waiting">Waiting for another price…</span>
         )}
-        <span className="last" style={{ top: y(values[last]) + "%" }}>
+        <span
+          ref={marker}
+          className="last"
+          data-live={live}
+          style={{ top: target + "%" }}
+        >
           <b>{values[last].toFixed(2)}</b>
         </span>
         {cursor !== null && (
@@ -145,9 +195,11 @@ function Plot({
 export function PriceChart({
   stock,
   demoIndex,
+  live = false,
 }: {
   stock: Stock;
   demoIndex?: number;
+  live?: boolean;
 }) {
   const [range, setRange] = useState<Period>("1D");
   const [minutes, setMinutes] = useState(60);
@@ -207,6 +259,7 @@ export function PriceChart({
         <Plot
           key={stock.symbol + range + minutes}
           points={points}
+          live={live}
           period={demo ? range : "Live"}
         />
       </div>
