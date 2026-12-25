@@ -1,3 +1,4 @@
+import { publishNext } from "../src/kafka/outbox.ts";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -989,4 +990,57 @@ it("rolls back settlement and the placement event if the trade event cannot be s
   } finally {
     await prisma.$executeRaw`ALTER TABLE "OutboxEvent" DROP CONSTRAINT reject_fill`;
   }
+});
+
+it("retries with the same event ID and lets unrelated orders pass a blocked order", async () => {
+  const { submit } = await tradingAccount();
+  const first = (await submit("first", buy).expect(201)).body.data.id;
+  const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+  await expect(publishNext(prisma, { send })).rejects.toThrow("offline");
+  const pending = await prisma.outboxEvent.findFirstOrThrow({ orderBy: { sequence: "asc" } });
+  expect(pending).toMatchObject({ publishedAt: null, attempts: 1 });
+  expect(pending.availableAt.getTime()).toBeGreaterThan(pending.occurredAt.getTime());
+  await prisma.outboxEvent.update({
+    where: { eventId: pending.eventId }, data: { availableAt: new Date(Date.now() + 60000) },
+  });
+  const second = (await submit("second", { ...buy, limitPriceCents: 100 }).expect(201)).body.data.id;
+  expect(await publishNext(prisma, { send })).toBe(true);
+  expect(send.mock.calls[1][0].messages[0].key).toBe(second);
+  expect(await publishNext(prisma, { send })).toBe(false);
+  await prisma.outboxEvent.update({
+    where: { eventId: pending.eventId }, data: { availableAt: new Date(0) },
+  });
+  expect(await publishNext(prisma, { send })).toBe(true);
+  expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
+  const message = send.mock.calls[2][0].messages[0];
+  expect(message.key).toBe(first);
+  expect(JSON.parse(message.value)).toEqual({
+    eventId: pending.eventId, orderId: first, type: "OrderPlaced", version: 1,
+    occurredAt: pending.occurredAt.toISOString(), payload: pending.payload,
+  });
+  expect(await publishNext(prisma, { send })).toBe(true);
+  expect(send.mock.calls[3][0].topic).toBe("dime.trades.v1");
+  expect(await publishNext(prisma, { send })).toBe(false);
+  expect(await prisma.outboxEvent.count({ where: { publishedAt: null } })).toBe(0);
+});
+
+it("allows only one claim and recovers an expired lease without accepting stale completion", async () => {
+  const { submit } = await tradingAccount();
+  await submit("one", { ...buy, limitPriceCents: 100 }).expect(201);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const send = vi.fn(async () => { await gate; return []; });
+  const first = publishNext(prisma, { send });
+  try {
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(await publishNext(prisma, { send })).toBe(false);
+    await prisma.outboxEvent.updateMany({ data: { availableAt: new Date(0) } });
+    const offline = vi.fn().mockRejectedValue(new Error("timeout"));
+    await expect(publishNext(prisma, { send: offline })).rejects.toThrow("timeout");
+    expect(offline.mock.calls[0]).toEqual(send.mock.calls[0]);
+  } finally {
+    release();
+    await first;
+  }
+  expect(await prisma.outboxEvent.findFirst()).toMatchObject({ attempts: 2, publishedAt: null });
 });

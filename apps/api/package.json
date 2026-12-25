@@ -17,7 +17,9 @@
     "dev:worker": "tsx watch src/worker.ts",
     "start:worker": "node dist/worker.js",
     "kafka:setup": "tsx src/kafka/setup.ts",
-    "kafka:smoke": "tsx src/kafka/smoke.ts"
+    "kafka:smoke": "tsx src/kafka/smoke.ts",
+    "dev:publisher": "tsx watch src/kafka/publisher.ts",
+    "start:publisher": "node dist/kafka/publisher.js"
   },
   "keywords": [],
   "author": "",
