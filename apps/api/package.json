@@ -21,7 +21,9 @@
     "dev:publisher": "tsx watch src/kafka/publisher.ts",
     "start:publisher": "node dist/kafka/publisher.js",
     "dev:consumer": "tsx watch src/kafka/consumer.ts",
-    "start:consumer": "node dist/kafka/consumer.js"
+    "start:consumer": "node dist/kafka/consumer.js",
+    "dev:notifications": "tsx watch src/kafka/consumer.ts --notifications",
+    "start:notifications": "node dist/kafka/consumer.js --notifications"
   },
   "keywords": [],
   "author": "",

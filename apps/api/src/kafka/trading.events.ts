@@ -10,6 +10,7 @@ const common = z.object({
   userId: id, stockId: id, side: z.enum(["BUY", "SELL"]), quantity: positive,
 });
 const orderPayload = common.extend({
+  fill: z.object({ quantity: positive, averagePriceCents: positive }).optional(),
   status: z.enum(["WAITING", "OPEN", "PARTIALLY_FILLED", "FILLED", "CANCELLED"]),
   remaining: z.int32().nonnegative(),
   limitPriceCents: positive.nullable(), stopPriceCents: positive.nullable(),
@@ -34,7 +35,8 @@ type TradePayload = z.infer<typeof tradePayload>;
 
 // A snapshot describes the resulting state, including any immediate fills.
 // Explicit fields keep request keys and internal queue positions off Kafka.
-export async function recordOrder(tx: Tx, type: OrderEvent, order: OrderSnapshot) {
+export async function recordOrder(tx: Tx, type: OrderEvent, order: OrderSnapshot,
+  fill?: { quantity: number; averagePriceCents: number }) {
   const { id, userId, stockId, side, quantity, remaining, status, limitPriceCents,
     stopPriceCents, triggeredAt, cancelledAt, cancelReason, createdAt } = order;
   await tx.outboxEvent.create({
@@ -43,6 +45,7 @@ export async function recordOrder(tx: Tx, type: OrderEvent, order: OrderSnapshot
       occurredAt: type === "OrderFillUpdated" ? new Date() : cancelledAt ?? triggeredAt ?? createdAt,
       payload: {
         userId, stockId, side, quantity, remaining, status, limitPriceCents, stopPriceCents,
+        ...(fill && { fill }),
         createdAt: createdAt.toISOString(), triggeredAt: triggeredAt?.toISOString() ?? null,
         cancelledAt: cancelledAt?.toISOString() ?? null, cancelReason,
       } satisfies OrderPayload,

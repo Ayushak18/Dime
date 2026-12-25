@@ -1,7 +1,7 @@
 import type { Consumer, KafkaMessage } from "kafkajs";
 import type { PrismaClient } from "../generated/prisma/client.ts";
 import { topics } from "./client.ts";
-import { tradingEventV1 } from "./trading.events.ts";
+import { tradingEventV1, type TradingEventV1 } from "./trading.events.ts";
 
 type RecordInput = {
   topic: string;
@@ -26,8 +26,8 @@ function decode({ topic, message }: RecordInput) {
   return event;
 }
 
-export async function consumeActivity(db: PrismaClient, consumer: Pick<Consumer, "commitOffsets">,
-  input: RecordInput) {
+export async function consumeRecord(db: PrismaClient, consumer: Pick<Consumer, "commitOffsets">,
+  input: RecordInput, handle: (event: TradingEventV1) => Promise<void>) {
   const { topic, partition, message } = input;
   const offset = BigInt(message.offset);
   const event = decode(input);
@@ -41,12 +41,19 @@ export async function consumeActivity(db: PrismaClient, consumer: Pick<Consumer,
     });
     console.warn("Rejected trading event", topic, partition, message.offset, event);
   } else {
+    await handle(event);
+  }
+  // Kafka stores the NEXT offset. A failure here safely replays the durable write.
+  await consumer.commitOffsets([{ topic, partition, offset: String(offset + 1n) }]);
+}
+
+export async function consumeActivity(db: PrismaClient, consumer: Pick<Consumer, "commitOffsets">,
+  input: RecordInput) {
+  return consumeRecord(db, consumer, input, async event => {
     // One atomic INSERT ON CONFLICT DO NOTHING, including concurrent replays.
     await db.tradingActivity.createMany({
       data: [{ ...event, userId: event.payload.userId, occurredAt: new Date(event.occurredAt) }],
       skipDuplicates: true,
     });
-  }
-  // Kafka stores the NEXT offset. A failure here safely replays the durable write.
-  await consumer.commitOffsets([{ topic, partition, offset: String(offset + 1n) }]);
+  });
 }
