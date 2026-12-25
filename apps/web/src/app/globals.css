@@ -1024,3 +1024,91 @@ dialog.order-ticket {
     padding: 26px 22px max(24px, env(safe-area-inset-bottom));
   }
 }
+
+.order-ticket .order-kind {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) 1.4fr;
+  gap: 2px;
+  border: 0;
+  margin-top: 18px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--paper);
+}
+.order-kind button {
+  flex: 1;
+  padding: 9px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.order-kind button[aria-pressed="true"] {
+  background: white;
+  border-radius: 9px;
+  box-shadow: 0 1px 5px #14244218;
+  color: var(--blue);
+  opacity: 1;
+}
+.order-ticket .order-info {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #eef4ff;
+  border-radius: 10px;
+  color: #284a85;
+  font-size: 13px;
+}
+.order-info svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--blue);
+}
+.pending-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  font-size: 14px;
+}
+.trade-box .pending-row button {
+  color: #b2173b;
+  padding: 10px;
+  border-radius: 9px;
+  background: #fff0f3;
+  text-decoration: none;
+}
+@media (max-width: 600px) {
+  .pending-row {
+    grid-template-columns: 1fr 1fr;
+    overflow-wrap: anywhere;
+  }
+  .pending-row button {
+    grid-column: 1 / -1;
+  }
+  .order-ticket .order-prices input {
+    margin-bottom: 0;
+  }
+}
+
+.order-prices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 0 10px;
+}
+.order-prices input {
+  margin-bottom: 0;
+  min-width: 0;
+}
+.order-prices input::placeholder {
+  font-size: 12px;
+}
+.order-ticket .order-kind button {
+  white-space: nowrap;
+  font-size: clamp(12px, 3.4vw, 14px);
+}
+@media (max-width: 370px) {
+  .order-ticket .order-kind {
+    grid-template-columns: 1fr 1fr;
+  }
+}

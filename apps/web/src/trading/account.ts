@@ -2,7 +2,21 @@ import { useEffect, useState } from "react";
 import { api, currentUser, Unauthorized } from "../markets/use-market";
 import { latest, type Stock } from "../markets/prices";
 
+export type PendingOrder = {
+  id: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  quantity: number;
+  remaining: number;
+  limitPriceCents: number | null;
+  stopPriceCents?: number | null;
+  triggeredAt?: string | null;
+  status: "WAITING" | "OPEN" | "PARTIALLY_FILLED";
+};
 export type Portfolio = {
+  availableCashCents?: string;
+  reservedCashCents?: string;
+  openOrders?: PendingOrder[];
   cashCents: string;
   openingBalanceCents: string;
   realizedPnlCents: string;
@@ -10,12 +24,19 @@ export type Portfolio = {
     symbol: string;
     quantity: number;
     priceCents: string;
+    availableQuantity?: number;
     averagePriceCents: string;
     costBasisCents: string;
     quoteUpdatedAt: string;
   }[];
 };
 export type Order = {
+  stopPriceCents?: number | null;
+  triggeredAt?: string | null;
+  cancelReason?: string | null;
+  status: PendingOrder["status"] | "FILLED" | "CANCELLED";
+  remaining: number;
+  limitPriceCents: number | null;
   id: string;
   side: "BUY" | "SELL";
   quantity: number;
@@ -32,31 +53,37 @@ export type Ticket = {
   side: Order["side"];
   quantity: number;
   key: string;
+  limitPriceCents?: number;
+  stopPriceCents?: number;
 };
 export class Rejected extends Error {}
 
 export async function request<T>(
   account: string,
   path: string,
-  ticket?: Ticket,
+  ticket?: Ticket | "DELETE",
 ): Promise<T> {
   const send = () =>
     fetch(api + path, {
       credentials: "include",
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
-      ...(ticket && {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": ticket.key,
-        },
-        body: JSON.stringify({
-          symbol: ticket.symbol,
-          side: ticket.side,
-          quantity: ticket.quantity,
-        }),
-      }),
+      ...(ticket === "DELETE"
+        ? { method: "DELETE" }
+        : ticket && {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": ticket.key,
+            },
+            body: JSON.stringify({
+              symbol: ticket.symbol,
+              side: ticket.side,
+              quantity: ticket.quantity,
+              limitPriceCents: ticket.limitPriceCents,
+              stopPriceCents: ticket.stopPriceCents,
+            }),
+          }),
     });
   let response = await send();
   if (response.status === 401) {
@@ -84,7 +111,9 @@ export function usePortfolio(account: string, expire: () => void) {
   }
   useEffect(() => {
     let version = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
+      clearTimeout(timer);
       const id = ++version;
       try {
         const data = await request<Portfolio>(account, "/portfolio");
@@ -93,6 +122,8 @@ export function usePortfolio(account: string, expire: () => void) {
         if (id === version) {
           setPortfolio(data);
           setError(false);
+          // Fills can arrive from other traders or the simulator. Stop once the book clears.
+          if (data.openOrders?.length) timer = setTimeout(read, 3000);
         }
       } catch (e) {
         if (id !== version) return;
@@ -103,6 +134,7 @@ export function usePortfolio(account: string, expire: () => void) {
     void read();
     window.addEventListener("focus", read);
     return () => {
+      clearTimeout(timer);
       version++;
       window.removeEventListener("focus", read);
     };
@@ -156,12 +188,21 @@ export function valuation(p: Portfolio, stocks: Stock[]) {
       cost = BigInt(row.costBasisCents);
     invested += cost;
     market += value;
-    return { ...row, price, value, cost, pnl: value - cost };
+    return {
+      ...row,
+      available: row.availableQuantity ?? row.quantity,
+      price,
+      value,
+      cost,
+      pnl: value - cost,
+    };
   });
   const cash = BigInt(p.cashCents),
     opening = BigInt(p.openingBalanceCents);
   return {
     positions,
+    available: BigInt(p.availableCashCents ?? p.cashCents),
+    reserved: BigInt(p.reservedCashCents ?? "0"),
     cash,
     invested,
     market,
