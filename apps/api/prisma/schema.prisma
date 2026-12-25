@@ -97,19 +97,37 @@ enum OrderSide {
   SELL
 }
 
+enum OrderStatus {
+  WAITING
+  OPEN
+  PARTIALLY_FILLED
+  FILLED
+  CANCELLED
+}
+
 model Order {
-  id        String    @id @default(cuid())
-  userId    String
-  wallet    Wallet    @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  stockId   String
-  stock     Stock     @relation(fields: [stockId], references: [id])
-  key       String    @db.VarChar(128)
-  side      OrderSide
-  quantity  Int
-  createdAt DateTime  @default(now())
-  trades    Trade[]
+  stopPriceCents  Int?
+  triggeredAt     DateTime?
+  cancelReason    String?
+  sequence        BigInt      @unique @default(autoincrement())
+  status          OrderStatus @default(FILLED)
+  limitPriceCents Int?
+  remaining       Int         @default(0)
+  cancelledAt     DateTime?
+  id              String      @id @default(cuid())
+  userId          String
+  wallet          Wallet      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  stockId         String
+  stock           Stock       @relation(fields: [stockId], references: [id])
+  key             String      @db.VarChar(128)
+  side            OrderSide
+  quantity        Int
+  createdAt       DateTime    @default(now())
+  trades          Trade[]
 
   @@unique([userId, key])
+  @@index([stockId, status])
+  @@index([userId, status])
   @@index([userId, createdAt])
 }
 
