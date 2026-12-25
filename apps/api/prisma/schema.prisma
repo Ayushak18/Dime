@@ -153,3 +153,21 @@ model Holding {
 
   @@id([userId, stockId])
 }
+
+// Independent snapshots survive changes to the source order.
+model OutboxEvent {
+  sequence    BigInt    @id @default(autoincrement())
+  eventId     String    @unique @default(uuid()) @db.Uuid
+  topic       String
+  orderId     String
+  type        String
+  version     Int
+  occurredAt  DateTime
+  payload     Json
+  attempts    Int       @default(0)
+  availableAt DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt, sequence])
+  @@index([orderId, publishedAt, sequence])
+}

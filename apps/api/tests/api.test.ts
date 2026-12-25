@@ -47,6 +47,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+  await prisma.outboxEvent.deleteMany();
   await prisma.user.deleteMany();
   await prisma.stock.deleteMany();
   await simulator.setMode("normal");
@@ -588,6 +589,15 @@ it("executes concurrent retries once and replays the original price after a tick
   await quote(30000);
   await submit("repeat", buy).expect(200, responses[0].body);
   await submit("repeat", sell).expect(409);
+  const events = await prisma.outboxEvent.findMany({ orderBy: { sequence: "asc" } });
+  const { id, trades } = responses[0].body.data;
+  expect(events).toMatchObject([
+    { orderId: id, type: "OrderPlaced", topic: "dime.orders.v1", version: 1,
+      payload: { status: "FILLED", side: "BUY", quantity: 2, remaining: 0 } },
+    { orderId: id, type: "TradeExecuted", topic: "dime.trades.v1", version: 1,
+      payload: { tradeId: trades[0].id, priceCents: 15000, quantity: 2 } },
+  ]);
+  expect(events[0].payload).not.toHaveProperty("key");
   expect(await prisma.trade.count()).toBe(1);
   expect(await prisma.walletTransaction.count()).toBe(2);
 });
@@ -643,6 +653,7 @@ it("rolls back wallet, position, order and fill if the ledger fails", async () =
   await prisma.$executeRaw`ALTER TABLE "WalletTransaction" ADD CONSTRAINT reject_trade CHECK ("tradeId" IS NULL)`;
   try {
     await expect(executeOrder(wallet.userId, { ...buy, side: "BUY", key: "rollback" })).rejects.toThrow();
+    expect(await prisma.outboxEvent.count()).toBe(0);
     expect(await prisma.wallet.findFirst()).toEqual(wallet);
     expect(await prisma.holding.count()).toBe(0);
     expect(await prisma.order.count()).toBe(0);
@@ -948,5 +959,34 @@ it("keeps a triggered sell limit active after a gap down, including partial canc
   expect(partial).toMatchObject({remaining:10,status:"PARTIALLY_FILLED"});
   await client.delete(ordersUrl+"/"+result.body.data.id).expect(200);
   await triggerQuote(14500);
+  await client.delete(ordersUrl + "/" + result.body.data.id).expect(200);
+  const events = await prisma.outboxEvent.findMany({
+    where: { orderId: result.body.data.id }, orderBy: { sequence: "asc" },
+  });
+  expect(events).toMatchObject([
+    { type: "OrderPlaced", payload: { status: "WAITING" } },
+    { type: "OrderTriggered", payload: { status: "OPEN" } },
+    { type: "TradeExecuted", payload: { quantity: 100, priceCents: 13900 } },
+    { type: "OrderFillUpdated", payload: { status: "PARTIALLY_FILLED", remaining: 10 } },
+    { type: "OrderCancelled", payload: { status: "CANCELLED", remaining: 10 } },
+  ]);
   expect((await client.get(portfolioUrl)).body.data.positions[0].availableQuantity).toBe(10);
+});
+
+it("rolls back settlement and the placement event if the trade event cannot be saved", async () => {
+  const { executeOrder } = await import("../src/services/order.service.ts");
+  await tradingAccount();
+  const wallet = await prisma.wallet.findFirstOrThrow();
+  await prisma.$executeRaw`ALTER TABLE "OutboxEvent" ADD CONSTRAINT reject_fill CHECK ("type" <> 'TradeExecuted')`;
+  try {
+    await expect(executeOrder(wallet.userId, { ...buy, side: "BUY", key: "fail" })).rejects.toThrow();
+    expect(await prisma.wallet.findFirst()).toEqual(wallet);
+    expect(await prisma.walletTransaction.count()).toBe(1);
+    expect(await prisma.holding.count()).toBe(0);
+    expect(await prisma.order.count()).toBe(0);
+    expect(await prisma.trade.count()).toBe(0);
+    expect(await prisma.outboxEvent.count()).toBe(0);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "OutboxEvent" DROP CONSTRAINT reject_fill`;
+  }
 });
