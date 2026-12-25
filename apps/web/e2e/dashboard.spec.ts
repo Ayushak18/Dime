@@ -1,5 +1,20 @@
 import { test, expect } from "@playwright/test";
 
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/portfolio", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          cashCents: "10000000",
+          openingBalanceCents: "10000000",
+          realizedPnlCents: "0",
+          positions: [],
+        },
+      },
+    }),
+  );
+});
+
 test("inspect a stock and persist a filtered watchlist", async ({
   page,
 }, info) => {
@@ -63,6 +78,7 @@ test("sign in, subscribe and replace the demo with live quotes", async ({
   const email = "test.dashboard.notifications@example.test";
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/portfolio")) return route.fallback();
     if (path.endsWith("/watchlist"))
       return route.fulfill({ json: { data: [] } });
     const data = path.endsWith("/stocks/history")
@@ -109,10 +125,12 @@ test("sign in, subscribe and replace the demo with live quotes", async ({
   const pulse = () =>
     marker.evaluate((el) => getComputedStyle(el, "::after").animationName);
   await expect.poll(pulse).toBe("price-pulse");
-  expect(await marker.evaluate((el) => {
-    const dot = getComputedStyle(el, "::before");
-    return [dot.opacity, dot.backgroundColor, dot.animationName];
-  })).toEqual(["1", "rgb(36, 94, 255)", "none"]);
+  expect(
+    await marker.evaluate((el) => {
+      const dot = getComputedStyle(el, "::before");
+      return [dot.opacity, dot.backgroundColor, dot.animationName];
+    }),
+  ).toEqual(["1", "rgb(36, 94, 255)", "none"]);
   const top = () => marker.evaluate((el) => parseFloat(el.style.top));
   await expect.poll(top).toBeLessThan(11);
   // Record the first intermediate frame and check the SVG endpoint stays attached.

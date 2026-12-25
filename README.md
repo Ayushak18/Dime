@@ -12,7 +12,7 @@ Early-stage, actively being built. So far:
 - Redis Pub/Sub distributes confirmed prices to authenticated WebSocket subscribers across API instances
 - [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator history and account watchlists
 
-Not yet built: paper trading, matching engine, Kafka, deployment.
+Signed-in users can place simulated market orders, view execution history and track portfolio P&L. The matching engine, Kafka and deployment are planned.
 
 ## Tech stack
 
@@ -234,6 +234,12 @@ In Postman, run **Login**, then **Portfolio**. Send it again after a simulator t
 - Open return divides unrealized P&L by remaining cost. It is null with no holdings. Account return divides total P&L by the opening credit, currently the only external cash flow.
 
 Buying ten shares at $150 and holding them at $180 gives $300 of unrealized profit. That is a 20% return on the $1,500 investment and a 0.30% return on a $100,000 account.
+
+### Phase 8.4 — Trading dashboard
+
+Sign in and wait for **Simulator live**. Select a stock on **Overview** or **Watchlist**, choose **Buy** or **Sell**, enter whole shares and review the estimate. Confirm to submit a simulated market order. The server uses the latest stored price, so the fill can differ from the estimate.
+
+**Portfolio** shows current holdings and returns. Select a position to return to its chart. **Activity** shows executions from the latest 50 orders. If a response is lost, **Retry same order** reuses the order key while the ticket stays open. After closing or reloading, check Activity before submitting a new order.
 
 ## License
 

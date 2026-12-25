@@ -195,9 +195,11 @@ function Plot({
 export function PriceChart({
   stock,
   demoIndex,
+  actions,
   live = false,
 }: {
   stock: Stock;
+  actions?: React.ReactNode;
   demoIndex?: number;
   live?: boolean;
 }) {
@@ -256,6 +258,7 @@ export function PriceChart({
             </div>
           )}
         </div>
+        {actions}
         <Plot
           key={stock.symbol + range + minutes}
           points={points}

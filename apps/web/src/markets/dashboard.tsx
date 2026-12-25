@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CalendarDays, Search, Star } from "lucide-react";
+import { Activity, BalanceStrip, Holdings } from "../trading/portfolio";
+import { quote, valuation, type usePortfolio } from "../trading/account";
+import { OrderTicket, type Draft } from "../trading/order-ticket";
 import { previewStocks } from "./demo";
 import { PriceChart } from "./price-chart";
 import { StockCard } from "./stock-card";
@@ -21,6 +24,7 @@ export function ConnectionIndicator({ status }: { status: Status }) {
 }
 
 type Props = {
+  trading?: ReturnType<typeof usePortfolio>;
   watchlist?: ReturnType<typeof import("./use-watchlist").useWatchlist>;
   stocks?: Stock[];
   status?: Status;
@@ -42,6 +46,7 @@ function readSaved(key: string) {
 }
 
 export function Dashboard({
+  trading,
   watchlist,
   stocks = previewStocks,
   status = "Demo data",
@@ -49,7 +54,21 @@ export function Dashboard({
   accountControl,
 }: Props) {
   const [selected, setSelected] = useState("AAPL");
-  const [watching, setWatching] = useState(false);
+  const [tab, setTab] = useState("Overview");
+  const watching = tab === "Watchlist";
+  const markets = watching || tab === "Overview";
+  const [draft, setDraft] = useState<Draft>();
+  const [notice, setNotice] = useState("");
+  const summary = trading?.portfolio
+    ? valuation(trading.portfolio, stocks)
+    : undefined;
+  const ticketStock = stocks.find((s) => s.symbol === draft?.symbol);
+  function openStock(symbol?: string) {
+    if (symbol) setSelected(symbol);
+    setTab("Overview");
+    setQuery("");
+    setNotice("");
+  }
   const [query, setQuery] = useState("");
   const [fallback, setFallback] = useState<string[]>();
   const search = useRef<HTMLInputElement>(null);
@@ -114,7 +133,7 @@ export function Dashboard({
         day: "numeric",
       });
   return (
-    <div className="market">
+    <div className={trading ? "market trading" : "market"}>
       <header>
         <div className="wrap bar">
           <div className="logo">
@@ -127,12 +146,16 @@ export function Dashboard({
             Dime
           </div>
           <nav>
-            {["Overview", "Watchlist"].map((name, i) => (
+            {(trading
+              ? ["Overview", "Watchlist", "Portfolio", "Activity"]
+              : ["Overview", "Watchlist"]
+            ).map((name) => (
               <button
                 key={name}
-                aria-pressed={Boolean(i) === watching}
+                aria-pressed={tab === name}
                 onClick={() => {
-                  setWatching(Boolean(i));
+                  setTab(name);
+                  setNotice("");
                   setQuery("");
                 }}
               >
@@ -140,106 +163,203 @@ export function Dashboard({
               </button>
             ))}
           </nav>
-          <label className="search">
-            <Search size={17} />
-            <input
-              ref={search}
-              type="search"
-              aria-label="Search markets"
-              value={query}
-              placeholder="Search markets"
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {!query && <kbd>/</kbd>}
-          </label>
+          {markets && (
+            <label className="search">
+              <Search size={17} />
+              <input
+                ref={search}
+                type="search"
+                aria-label="Search markets"
+                value={query}
+                placeholder="Search markets"
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {!query && <kbd>/</kbd>}
+            </label>
+          )}
           <ConnectionIndicator status={status} />
           {accountControl}
         </div>
       </header>
       <main className="wrap">
         <div className="heading">
-          <h1>{watching ? "Watchlist" : "Your markets"}</h1>
+          <h1>{tab === "Overview" ? "Your markets" : tab}</h1>
           <span>
             <CalendarDays size={16} />
             {date} <i /> USD
           </span>
         </div>
-        {watchlist?.error && (
-          <p role="alert">
-            {watchlist.error}{" "}
-            <button className="switch" onClick={watchlist.retry}>
-              Reload watchlist
-            </button>
-          </p>
+        {notice && (
+          <div role="status" className="fill-notice">
+            {notice}
+            <button onClick={() => setTab("Activity")}>View activity</button>
+          </div>
         )}
-        {watching && watchlist && !watchlist.symbols ? (
-          <section className="empty">
-            <h2>
-              {watchlist.error ? "Watchlist unavailable" : "Loading watchlist…"}
-            </h2>
-          </section>
-        ) : current ? (
-          <>
-            <div className="cards">
-              {visible.map((stock) => (
-                <StockCard
-                  key={stock.symbol}
-                  stock={stock}
-                  selected={stock === current}
-                  saved={saved.includes(stock.symbol)}
-                  saveDisabled={
-                    !!watchlist && (!watchlist.symbols || watchlist.saving)
-                  }
-                  onSave={() => toggle(stock.symbol)}
-                  onSelect={() => setSelected(stock.symbol)}
-                />
-              ))}
+        {trading &&
+          (trading.error ? (
+            <div role="alert" className="trade-box">
+              Portfolio unavailable.{" "}
+              <button onClick={trading.reload}>Retry</button>
             </div>
-            <PriceChart
-              key={current.symbol}
-              stock={current}
-              live={status === "Live"}
-              demoIndex={demo ? stocks.indexOf(current) : undefined}
-            />
-          </>
+          ) : summary ? (
+            <BalanceStrip data={summary} />
+          ) : (
+            <div className="trade-box">Loading portfolio…</div>
+          ))}
+        {trading && tab === "Activity" ? (
+          <Activity
+            account={trading.account}
+            expire={trading.expire}
+            open={openStock}
+          />
+        ) : tab === "Portfolio" ? (
+          summary &&
+          !trading?.error && <Holdings data={summary} open={openStock} />
         ) : (
-          <section className="empty">
-            {query ? (
-              <>
-                <Search />
-                <h2>No matching stocks</h2>
-                <button onClick={() => setQuery("")}>Clear search</button>
-              </>
-            ) : watching ? (
-              <>
-                <Star />
-                <h2>Your watchlist is empty</h2>
-                <p>Star a stock in Overview to follow it here.</p>
-                <button onClick={() => setWatching(false)}>
-                  Browse markets
+          <>
+            {watchlist?.error && (
+              <p role="alert">
+                {watchlist.error}{" "}
+                <button className="switch" onClick={watchlist.retry}>
+                  Reload watchlist
                 </button>
-              </>
-            ) : status === "Offline" ? (
+              </p>
+            )}
+            {watching && watchlist && !watchlist.symbols ? (
+              <section className="empty">
+                <h2>
+                  {watchlist.error
+                    ? "Watchlist unavailable"
+                    : "Loading watchlist…"}
+                </h2>
+              </section>
+            ) : current ? (
               <>
-                <h2>You’re offline</h2>
-                <p>We’ll retry automatically when your connection returns.</p>
-              </>
-            ) : status === "Feed error" ? (
-              <>
-                <h2>Prices unavailable</h2>
-                <p>We couldn’t load stock prices. Retrying automatically.</p>
+                <div className="cards">
+                  {visible.map((stock) => (
+                    <StockCard
+                      key={stock.symbol}
+                      stock={stock}
+                      selected={stock === current}
+                      saved={saved.includes(stock.symbol)}
+                      saveDisabled={
+                        !!watchlist && (!watchlist.symbols || watchlist.saving)
+                      }
+                      onSave={() => toggle(stock.symbol)}
+                      onSelect={() => setSelected(stock.symbol)}
+                    />
+                  ))}
+                </div>
+                <PriceChart
+                  key={current.symbol}
+                  stock={current}
+                  live={status === "Live"}
+                  actions={
+                    trading &&
+                    summary &&
+                    !trading.error && (
+                      <div className="trade-actions">
+                        <small>
+                          {summary.positions.find(
+                            (p) => p.symbol === current.symbol,
+                          )?.quantity ?? 0}{" "}
+                          shares held · Paper trading
+                        </small>
+                        <button
+                          disabled={status !== "Live"}
+                          onClick={() => {
+                            setNotice("");
+                            setDraft({ symbol: current.symbol, side: "BUY" });
+                          }}
+                        >
+                          Buy
+                        </button>
+                        <button
+                          disabled={
+                            status !== "Live" ||
+                            !summary.positions.some(
+                              (p) => p.symbol === current.symbol,
+                            )
+                          }
+                          onClick={() => {
+                            setNotice("");
+                            setDraft({ symbol: current.symbol, side: "SELL" });
+                          }}
+                        >
+                          Sell
+                        </button>
+                      </div>
+                    )
+                  }
+                  demoIndex={demo ? stocks.indexOf(current) : undefined}
+                />
               </>
             ) : (
-              <>
-                <h2>
-                  {status === "Reconnecting"
-                    ? "Waiting for the simulator"
-                    : "Loading prices…"}
-                </h2>
-                <p>Checking for a market snapshot.</p>
-              </>
+              <section className="empty">
+                {query ? (
+                  <>
+                    <Search />
+                    <h2>No matching stocks</h2>
+                    <button onClick={() => setQuery("")}>Clear search</button>
+                  </>
+                ) : watching ? (
+                  <>
+                    <Star />
+                    <h2>Your watchlist is empty</h2>
+                    <p>Star a stock in Overview to follow it here.</p>
+                    <button onClick={() => openStock()}>Browse markets</button>
+                  </>
+                ) : status === "Offline" ? (
+                  <>
+                    <h2>You’re offline</h2>
+                    <p>
+                      We’ll retry automatically when your connection returns.
+                    </p>
+                  </>
+                ) : status === "Feed error" ? (
+                  <>
+                    <h2>Prices unavailable</h2>
+                    <p>
+                      We couldn’t load stock prices. Retrying automatically.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2>
+                      {status === "Reconnecting"
+                        ? "Waiting for the simulator"
+                        : "Loading prices…"}
+                    </h2>
+                    <p>Checking for a market snapshot.</p>
+                  </>
+                )}
+              </section>
             )}
-          </section>
+          </>
+        )}
+        {draft && trading && ticketStock && summary && (
+          <OrderTicket
+            account={trading.account}
+            draft={draft}
+            cash={summary.cash}
+            held={
+              summary.positions.find((p) => p.symbol === draft.symbol)
+                ?.quantity ?? 0
+            }
+            price={quote(ticketStock)}
+            live={status === "Live" && !trading.error}
+            close={() => {
+              setDraft(undefined);
+              trading.refresh();
+            }}
+            filled={(message) => {
+              setDraft(undefined);
+              setNotice(message);
+              trading.reload();
+            }}
+            refresh={trading.refresh}
+            expire={trading.expire}
+          />
         )}
       </main>
     </div>
