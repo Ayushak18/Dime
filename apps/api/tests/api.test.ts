@@ -1111,3 +1111,101 @@ it("quarantines invalid records once per Kafka position and continues with valid
   expect(await prisma.tradingActivity.count()).toBe(1);
   expect(commitOffsets).toHaveBeenCalledTimes(invalid.length + 2);
 });
+
+const notificationsUrl = api + "/notifications";
+
+async function deliverNotifications(connection = redis) {
+  const { consumeRecord } = await import("../src/kafka/activity.ts");
+  const { saveNotification } = await import("../src/kafka/notifications.ts");
+  const rows = await prisma.outboxEvent.findMany({ orderBy: { sequence: "asc" } });
+  for (const { topic, sequence, eventId, type, version, occurredAt, orderId, payload } of rows) {
+    const value = Buffer.from(JSON.stringify({ eventId, type, version, occurredAt, orderId, payload }));
+    const message = { offset: String(sequence), key: Buffer.from(orderId), value };
+    await consumeRecord(prisma, { commitOffsets: vi.fn() }, { topic, partition: 0, message },
+      event => saveNotification(prisma, connection, event));
+  }
+}
+
+it("persists each notification once, survives offline Redis and scopes read state to the owner", async () => {
+  await request(app).get(notificationsUrl).expect(401);
+  await request(app).patch(notificationsUrl + "/all/read").expect(401);
+  const { client, submit } = await tradingAccount();
+  const other = await secondTrader();
+  await submit("a", buy).expect(201);
+  await submit("b", sell).expect(201);
+  const offline = (await import("../src/lib/redis.ts")).createRedis();
+  offline.disconnect();
+  await deliverNotifications(offline);
+  await deliverNotifications();
+  const inbox = await client.get(notificationsUrl).expect(200).expect("Cache-Control", /no-store/);
+  expect(inbox.body.data.unread).toBe(2);
+  expect(inbox.body.data.items).toHaveLength(2);
+  expect(inbox.body.data.items).toContainEqual(expect.objectContaining({ kind: "FILLED", message: "Bought 2 AAPL at $150.00 avg" }));
+  const path = notificationsUrl + "/" + inbox.body.data.items[0].id + "/read";
+  await other.client.get(notificationsUrl).expect(200, { status: "ok", data: { items: [], unread: 0 } });
+  expect((await other.client.patch(path).expect(200)).body.data.updated).toBe(0);
+  expect((await other.client.patch(notificationsUrl + "/all/read")).body.data.updated).toBe(0);
+  expect((await client.patch(path)).body.data.updated).toBe(1);
+  expect((await client.patch(path)).body.data.updated).toBe(0);
+  expect((await client.patch(notificationsUrl + "/all/read")).body.data.updated).toBe(1);
+  await deliverNotifications();
+  expect((await client.get(notificationsUrl)).body.data.unread).toBe(0);
+});
+
+it("notifies stop activation, partial fills, cancellation and failed stops without reporting waiting orders", async () => {
+  const { client, submit } = await tradingAccount(10000);
+  const stop = await submit("stop", { ...buy, quantity: 110, stopPriceCents: 12000, limitPriceCents: 12100 }).expect(201);
+  await deliverNotifications();
+  expect(await prisma.notification.count()).toBe(0);
+  await triggerQuote(13000);
+  await triggerQuote(12100);
+  await client.delete(ordersUrl + "/" + stop.body.data.id).expect(200);
+  await submit("gap", { ...buy, quantity: 500, stopPriceCents: 15000 }).expect(201);
+  await triggerQuote(25000);
+  await deliverNotifications();
+  const rows = await prisma.notification.findMany();
+  expect(rows).toHaveLength(4);
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: "TRIGGERED" }),
+    expect.objectContaining({ kind: "PARTIAL", message: "Bought 100 AAPL at $121.00 avg · 10 remaining" }),
+    expect.objectContaining({ kind: "CANCELLED" }),
+    expect.objectContaining({ kind: "FAILED", message: "AAPL · Insufficient funds" }),
+  ]));
+});
+
+it("fans notifications and read changes to the owner's tabs across servers only", async () => {
+  const { subscribePrices } = await import("../src/services/price-bus.ts");
+  const { client, submit } = await tradingAccount();
+  const { userId } = await prisma.wallet.findFirstOrThrow();
+  const servers = [await startFeed(), await startFeed()];
+  const subscribers: Redis[] = [];
+  const sockets: WebSocket[] = [];
+  async function connect(index: number, id: string) {
+    const token = jwt.sign({ userId: id }, process.env.JWT_SECRET!, { expiresIn: 60 });
+    const ws = new WebSocket(servers[index].url, { headers: { cookie: "accessToken=" + token } });
+    sockets.push(ws);
+    await once(ws, "open");
+    return ws;
+  }
+  try {
+    for (const server of servers) subscribers.push(await subscribePrices(server.feed));
+    const a = await connect(0, userId);
+    const b = await connect(1, userId);
+    const other = await connect(1, "someone-else");
+    const received = vi.fn();
+    other.on("message", received);
+    await submit("live", buy).expect(201);
+    const alerts = Promise.all([readMessage(a), readMessage(b)]);
+    await deliverNotifications();
+    const { id } = await prisma.notification.findFirstOrThrow();
+    expect(await alerts).toEqual(Array(2).fill({ type: "notifications", id }));
+    const changes = Promise.all([readMessage(a), readMessage(b)]);
+    await client.patch(notificationsUrl + "/all/read").expect(200);
+    expect(await changes).toEqual(Array(2).fill({ type: "notifications" }));
+    expect(received).not.toHaveBeenCalled();
+  } finally {
+    sockets.forEach(ws => ws.terminate());
+    subscribers.forEach(sub => sub.disconnect());
+    servers.forEach(server => server.close());
+  }
+});
