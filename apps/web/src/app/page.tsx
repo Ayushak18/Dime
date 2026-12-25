@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePortfolio } from "../trading/account";
 import { X } from "lucide-react";
 import { useWatchlist } from "../markets/use-watchlist";
 import { Dashboard } from "../markets/dashboard";
@@ -18,11 +19,13 @@ function LiveDashboard({
   user: Account;
   onExit: () => void;
 }) {
+  const trading = usePortfolio(user.id, onExit);
   const watchlist = useWatchlist(user.id);
   const { stocks, status } = useMarket(user, onExit);
   const [error, setError] = useState(false);
   return (
     <Dashboard
+      trading={trading}
       watchlist={watchlist}
       stocks={stocks}
       status={status}
@@ -79,7 +82,7 @@ export default function Home() {
     setUser(undefined);
   }, []);
 
-  if (user) return <LiveDashboard user={user} onExit={exit} />;
+  if (user) return <LiveDashboard key={user.id} user={user} onExit={exit} />;
   return (
     <>
       <Dashboard
