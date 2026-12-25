@@ -17,8 +17,15 @@ Run these commands in `apps/web`.
 
 ## Visual checks
 
-Run `npm run build-storybook` followed by `npm run test:visual` in `apps/web`. The tests use Python 3 to serve the static build on loopback port 6137. Playwright opens each story in Chromium and compares selected views with the PNGs in `visual/baselines`. The date, timezone, language and viewport are fixed for repeatability.
+From `apps/web`, start Docker and run the following commands after installing dependencies.
 
-The baselines were captured on Apple Silicon macOS. GitHub Actions uses a macOS runner for these checks. Other platforms can still check rendering with `npm run test:visual -- --ignore-snapshots`.
+```sh
+npm run build-storybook
+npm run test:visual:linux -- --update-snapshots=none
+```
 
-When an image changes, inspect the expected, actual and difference images in `test-results/visual` or the CI artifact `storybook-differences`. For intentional changes, rebuild Storybook and regenerate only the affected story on macOS, for example with `npm run test:visual -- --update-snapshots -g markets-stock-card--selected`. Review the image before committing it. CI never updates the reference images.
+GitHub Actions uses this same command on Ubuntu. The script runs Linux x64 Chromium from the Playwright image matching the installed test package. The first run downloads the image. Apple Silicon uses emulation, so allow extra time. Playwright serves the static files offline without binding a local port. A fixed clock, locale and viewport keep the results repeatable.
+
+Inspect any differences under `test-results/visual` or in the CI artifact `storybook-differences`. For an intentional change, rebuild Storybook, then update just the affected story, for example with `npm run test:visual:linux -- --update-snapshots=all -g markets-stock-card--selected`. Review the PNGs in `visual/baselines` before committing. CI never updates them.
+
+For a quick rendering check without Docker or image comparisons, install local Chromium as above and run `npm run test:visual -- --ignore-snapshots`.

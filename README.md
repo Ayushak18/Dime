@@ -93,11 +93,11 @@ Initial API coverage baseline (17 tests) — 97.18% lines, 86.66% branches, 100%
 
 ## CI and delivery
 
-[GitHub Actions](.github/workflows/ci.yml) runs **Test and build** on pushes and pull requests. It installs locked dependencies, generates the Prisma client, lints and type-checks both apps, runs the API suite against disposable PostgreSQL and Redis and builds both apps. Download the HTML coverage report from the workflow run under **Artifacts** for seven days.
+[GitHub Actions](.github/workflows/ci.yml) runs [Storybook visual checks](apps/web/README.md#visual-checks) and application checks in parallel on Ubuntu for pushes and pull requests. The required **Test and build** check succeeds only when both jobs pass. It installs locked dependencies, generates the Prisma client, lints and type-checks both apps, runs the API suite against disposable PostgreSQL and Redis and builds both apps. Download the HTML coverage report from the workflow run under **Artifacts** for seven days.
 
 Open a pull request when a branch is ready for review. The workflow has read-only repository permissions and never opens or merges a pull request. To block failing changes, require **Test and build** in the branch rules for `main`.
 
-After a successful push to `main`, the [packaging script](.github/package.sh) checks the compiled API health endpoint and the standalone web homepage before publishing `dime-<commit SHA>` as a workflow artifact for 14 days. A merge into `main` also triggers this step. No hosting target is configured.
+After both checks pass on `main`, the delivery job rebuilds the same commit with locked dependencies. The [packaging script](.github/package.sh) checks the compiled API health endpoint and the standalone web homepage before publishing `dime-<commit SHA>` as a workflow artifact for 14 days. A merge into `main` also triggers this step. No hosting target is configured.
 
 The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply runtime configuration separately. Apply migrations to the target database before starting the API. Run `node dist/server.js` and `node dist/worker.js` as separate processes from `api/`, and `node server.js` from `web/`. The packaging check loads the API without starting its background simulator.
 
