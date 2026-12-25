@@ -1,3 +1,4 @@
+import { recordTrade } from "../kafka/trading.events.ts";
 import { Prisma, type OrderSide } from "../generated/prisma/client.ts";
 import type { Resting } from "./order-book.ts";
 
@@ -80,10 +81,11 @@ export async function settle(tx: Tx, stockId: string,
   }
   await tx.wallet.update({ where: { userId }, data: { balanceCents: { increment: amountCents } } });
   const now = new Date();
-  await tx.trade.create({
+  const trade = await tx.trade.create({
     data: {
       orderId: order.id, quantity, priceCents, executedAt: now,
       transaction: { create: { userId, type: side, amountCents, createdAt: now } },
     },
   });
+  await recordTrade(tx, trade, stockId, order);
 }

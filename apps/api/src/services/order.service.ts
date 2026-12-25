@@ -1,3 +1,4 @@
+import { recordOrder } from "../kafka/trading.events.ts";
 import prisma from "../lib/prisma.ts";
 import type { OrderSide, Prisma } from "../generated/prisma/client.ts";
 import { match, SelfTrade, type Resting } from "./order-book.ts";
@@ -36,10 +37,11 @@ async function book(tx: Tx, stockId: string): Promise<Resting[]> {
 async function fillResting(tx: Tx, stockId: string, maker: Resting, quantity: number, price: number) {
   await settle(tx, stockId, maker, quantity, price);
   const remaining = maker.remaining - quantity;
-  await tx.order.update({
+  const updated = await tx.order.update({
     where: { id: maker.id },
     data: { remaining, status: remaining ? "PARTIALLY_FILLED" : "FILLED" },
   });
+  await recordOrder(tx, "OrderFillUpdated", updated);
 }
 
 type Submission = {
@@ -72,6 +74,7 @@ async function place(tx: Tx, input: Submission, orders: Resting[], quote: number
   const incoming = waitingId
     ? await tx.order.update({ where: { id: waitingId }, data: { status, remaining, triggeredAt: new Date() } })
     : await tx.order.create({ data: { ...input, status, remaining, createdAt: new Date() } });
+  await recordOrder(tx, waitingId ? "OrderTriggered" : "OrderPlaced", incoming);
   for (const { maker, quantity: size, priceCents } of plan.fills) {
     await fillResting(tx, stockId, maker, size, priceCents);
     await settle(tx, stockId, incoming, size, priceCents);
@@ -102,9 +105,10 @@ export async function matchQuote(tx: Tx, stockId: string, priceCents: number) {
         // failures must still roll back the entire quote and all related fills.
         if (!(error instanceof OrderError)) throw error;
         const now = new Date();
-        await tx.order.update({ where: { id: stop.id }, data: {
+        const cancelled = await tx.order.update({ where: { id: stop.id }, data: {
           status: "CANCELLED", triggeredAt: now, cancelledAt: now, cancelReason: error.message,
         } });
+        await recordOrder(tx, "OrderCancelled", cancelled);
       }
       orders = await book(tx, stockId);
     }
@@ -150,6 +154,7 @@ export async function executeOrder(userId: string, input: Input) {
         data: { ...submission, stopPriceCents, status: "WAITING", remaining: quantity, createdAt: new Date() },
         select: orderFields,
       });
+      await recordOrder(tx, "OrderPlaced", { ...order, userId, stockId });
       return { order, replay: false };
     }
     const id = await place(tx, submission, opposite, stock.priceCents);
@@ -167,9 +172,11 @@ export async function cancelOrder(userId: string, id: string) {
     const current = await tx.order.findUniqueOrThrow({ where: { id }, select: orderFields });
     if (current.status === "FILLED") throw new OrderError(409, "Order already filled");
     if (current.status === "CANCELLED") return current;
-    return tx.order.update({
+    const cancelled = await tx.order.update({
       where: { id }, data: { status: "CANCELLED", cancelledAt: new Date() }, select: orderFields,
     });
+    await recordOrder(tx, "OrderCancelled", { ...cancelled, userId, stockId: target.stockId });
+    return cancelled;
   });
 }
 

@@ -1,3 +1,5 @@
+import { consumeActivity } from "../src/kafka/activity.ts";
+import { publishNext } from "../src/kafka/outbox.ts";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -47,6 +49,9 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+  await prisma.tradingActivity.deleteMany();
+  await prisma.rejectedTradingEvent.deleteMany();
+  await prisma.outboxEvent.deleteMany();
   await prisma.user.deleteMany();
   await prisma.stock.deleteMany();
   await simulator.setMode("normal");
@@ -588,6 +593,15 @@ it("executes concurrent retries once and replays the original price after a tick
   await quote(30000);
   await submit("repeat", buy).expect(200, responses[0].body);
   await submit("repeat", sell).expect(409);
+  const events = await prisma.outboxEvent.findMany({ orderBy: { sequence: "asc" } });
+  const { id, trades } = responses[0].body.data;
+  expect(events).toMatchObject([
+    { orderId: id, type: "OrderPlaced", topic: "dime.orders.v1", version: 1,
+      payload: { status: "FILLED", side: "BUY", quantity: 2, remaining: 0 } },
+    { orderId: id, type: "TradeExecuted", topic: "dime.trades.v1", version: 1,
+      payload: { tradeId: trades[0].id, priceCents: 15000, quantity: 2 } },
+  ]);
+  expect(events[0].payload).not.toHaveProperty("key");
   expect(await prisma.trade.count()).toBe(1);
   expect(await prisma.walletTransaction.count()).toBe(2);
 });
@@ -643,6 +657,7 @@ it("rolls back wallet, position, order and fill if the ledger fails", async () =
   await prisma.$executeRaw`ALTER TABLE "WalletTransaction" ADD CONSTRAINT reject_trade CHECK ("tradeId" IS NULL)`;
   try {
     await expect(executeOrder(wallet.userId, { ...buy, side: "BUY", key: "rollback" })).rejects.toThrow();
+    expect(await prisma.outboxEvent.count()).toBe(0);
     expect(await prisma.wallet.findFirst()).toEqual(wallet);
     expect(await prisma.holding.count()).toBe(0);
     expect(await prisma.order.count()).toBe(0);
@@ -948,5 +963,151 @@ it("keeps a triggered sell limit active after a gap down, including partial canc
   expect(partial).toMatchObject({remaining:10,status:"PARTIALLY_FILLED"});
   await client.delete(ordersUrl+"/"+result.body.data.id).expect(200);
   await triggerQuote(14500);
+  await client.delete(ordersUrl + "/" + result.body.data.id).expect(200);
+  const events = await prisma.outboxEvent.findMany({
+    where: { orderId: result.body.data.id }, orderBy: { sequence: "asc" },
+  });
+  expect(events).toMatchObject([
+    { type: "OrderPlaced", payload: { status: "WAITING" } },
+    { type: "OrderTriggered", payload: { status: "OPEN" } },
+    { type: "TradeExecuted", payload: { quantity: 100, priceCents: 13900 } },
+    { type: "OrderFillUpdated", payload: { status: "PARTIALLY_FILLED", remaining: 10 } },
+    { type: "OrderCancelled", payload: { status: "CANCELLED", remaining: 10 } },
+  ]);
   expect((await client.get(portfolioUrl)).body.data.positions[0].availableQuantity).toBe(10);
+});
+
+it("rolls back settlement and the placement event if the trade event cannot be saved", async () => {
+  const { executeOrder } = await import("../src/services/order.service.ts");
+  await tradingAccount();
+  const wallet = await prisma.wallet.findFirstOrThrow();
+  await prisma.$executeRaw`ALTER TABLE "OutboxEvent" ADD CONSTRAINT reject_fill CHECK ("type" <> 'TradeExecuted')`;
+  try {
+    await expect(executeOrder(wallet.userId, { ...buy, side: "BUY", key: "fail" })).rejects.toThrow();
+    expect(await prisma.wallet.findFirst()).toEqual(wallet);
+    expect(await prisma.walletTransaction.count()).toBe(1);
+    expect(await prisma.holding.count()).toBe(0);
+    expect(await prisma.order.count()).toBe(0);
+    expect(await prisma.trade.count()).toBe(0);
+    expect(await prisma.outboxEvent.count()).toBe(0);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "OutboxEvent" DROP CONSTRAINT reject_fill`;
+  }
+});
+
+it("retries with the same event ID and lets unrelated orders pass a blocked order", async () => {
+  const { submit } = await tradingAccount();
+  const first = (await submit("first", buy).expect(201)).body.data.id;
+  const send = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
+  await expect(publishNext(prisma, { send })).rejects.toThrow("offline");
+  const pending = await prisma.outboxEvent.findFirstOrThrow({ orderBy: { sequence: "asc" } });
+  expect(pending).toMatchObject({ publishedAt: null, attempts: 1 });
+  expect(pending.availableAt.getTime()).toBeGreaterThan(pending.occurredAt.getTime());
+  await prisma.outboxEvent.update({
+    where: { eventId: pending.eventId }, data: { availableAt: new Date(Date.now() + 60000) },
+  });
+  const second = (await submit("second", { ...buy, limitPriceCents: 100 }).expect(201)).body.data.id;
+  expect(await publishNext(prisma, { send })).toBe(true);
+  expect(send.mock.calls[1][0].messages[0].key).toBe(second);
+  expect(await publishNext(prisma, { send })).toBe(false);
+  await prisma.outboxEvent.update({
+    where: { eventId: pending.eventId }, data: { availableAt: new Date(0) },
+  });
+  expect(await publishNext(prisma, { send })).toBe(true);
+  expect(send.mock.calls[2]).toEqual(send.mock.calls[0]);
+  const message = send.mock.calls[2][0].messages[0];
+  expect(message.key).toBe(first);
+  expect(JSON.parse(message.value)).toEqual({
+    eventId: pending.eventId, orderId: first, type: "OrderPlaced", version: 1,
+    occurredAt: pending.occurredAt.toISOString(), payload: pending.payload,
+  });
+  expect(await publishNext(prisma, { send })).toBe(true);
+  expect(send.mock.calls[3][0].topic).toBe("dime.trades.v1");
+  expect(await publishNext(prisma, { send })).toBe(false);
+  expect(await prisma.outboxEvent.count({ where: { publishedAt: null } })).toBe(0);
+});
+
+it("allows only one claim and recovers an expired lease without accepting stale completion", async () => {
+  const { submit } = await tradingAccount();
+  await submit("one", { ...buy, limitPriceCents: 100 }).expect(201);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const send = vi.fn(async () => { await gate; return []; });
+  const first = publishNext(prisma, { send });
+  try {
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(await publishNext(prisma, { send })).toBe(false);
+    await prisma.outboxEvent.updateMany({ data: { availableAt: new Date(0) } });
+    const offline = vi.fn().mockRejectedValue(new Error("timeout"));
+    await expect(publishNext(prisma, { send: offline })).rejects.toThrow("timeout");
+    expect(offline.mock.calls[0]).toEqual(send.mock.calls[0]);
+  } finally {
+    release();
+    await first;
+  }
+  expect(await prisma.outboxEvent.findFirst()).toMatchObject({ attempts: 2, publishedAt: null });
+});
+
+async function activityMessages() {
+  const { submit } = await tradingAccount();
+  await submit("activity", buy).expect(201);
+  const send = vi.fn().mockResolvedValue([]);
+  await publishNext(prisma, { send });
+  await publishNext(prisma, { send });
+  return send.mock.calls.map(([{ topic, messages }]) => ({
+    topic: String(topic), partition: 2,
+    message: { offset: "9007199254740993", key: Buffer.from(messages[0].key), value: Buffer.from(messages[0].value) },
+  }));
+}
+
+it("stores each order and trade once across concurrent duplicates and an offset commit failure", async () => {
+  const [order, trade] = await activityMessages();
+  const commitOffsets = vi.fn().mockRejectedValueOnce(new Error("lost acknowledgement")).mockResolvedValue(undefined);
+  await expect(consumeActivity(prisma, { commitOffsets }, trade)).rejects.toThrow("lost acknowledgement");
+  expect(await prisma.tradingActivity.count()).toBe(1);
+  await Promise.all([trade, order, order].map(input => consumeActivity(prisma, { commitOffsets }, input)));
+  expect(commitOffsets).toHaveBeenCalledWith([{ topic: trade.topic, partition: 2, offset: "9007199254740994" }]);
+  const rows = await prisma.tradingActivity.findMany({ orderBy: { type: "asc" } });
+  expect(rows).toMatchObject([
+    { type: "OrderPlaced", orderId: order.message.key.toString(), payload: { status: "FILLED" } },
+    { type: "TradeExecuted", payload: { priceCents: 15000, quantity: 2 } },
+  ]);
+  expect(rows[0].userId).toBe((await prisma.wallet.findFirstOrThrow()).userId);
+  expect(await prisma.trade.count()).toBe(1);
+});
+
+it("leaves Kafka unacknowledged when the activity insert fails", async () => {
+  const [order] = await activityMessages();
+  const commitOffsets = vi.fn();
+  await prisma.$executeRaw`ALTER TABLE "TradingActivity" ADD CONSTRAINT fail_activity CHECK (false)`;
+  try {
+    await expect(consumeActivity(prisma, { commitOffsets }, order)).rejects.toThrow();
+    expect(commitOffsets).not.toHaveBeenCalled();
+    expect(await prisma.rejectedTradingEvent.count()).toBe(0);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "TradingActivity" DROP CONSTRAINT fail_activity`;
+  }
+  await consumeActivity(prisma, { commitOffsets }, order);
+  expect(commitOffsets).toHaveBeenCalledOnce();
+});
+
+it("quarantines invalid records once per Kafka position and continues with valid records", async () => {
+  const [order, trade] = await activityMessages();
+  const commitOffsets = vi.fn();
+  const event = JSON.parse(order.message.value.toString());
+  const invalid = [
+    { value: Buffer.from("{") }, { value: null }, { key: Buffer.from("wrong") },
+    { value: Buffer.from(JSON.stringify({ ...event, version: 2 })) },
+    { value: Buffer.from(JSON.stringify({ ...event, payload: { ...event.payload, quantity: -1 } })) },
+    { value: trade.message.value },
+  ];
+  for (const [i, fields] of invalid.entries()) {
+    const input = { ...order, message: { ...order.message, ...fields, offset: String(i) } };
+    await consumeActivity(prisma, { commitOffsets }, input);
+  }
+  await consumeActivity(prisma, { commitOffsets }, { ...order, message: { ...order.message, offset: "1", value: null } });
+  await consumeActivity(prisma, { commitOffsets }, order);
+  expect(await prisma.rejectedTradingEvent.count()).toBe(invalid.length);
+  expect(await prisma.tradingActivity.count()).toBe(1);
+  expect(commitOffsets).toHaveBeenCalledTimes(invalid.length + 2);
 });

@@ -17,7 +17,11 @@
     "dev:worker": "tsx watch src/worker.ts",
     "start:worker": "node dist/worker.js",
     "kafka:setup": "tsx src/kafka/setup.ts",
-    "kafka:smoke": "tsx src/kafka/smoke.ts"
+    "kafka:smoke": "tsx src/kafka/smoke.ts",
+    "dev:publisher": "tsx watch src/kafka/publisher.ts",
+    "start:publisher": "node dist/kafka/publisher.js",
+    "dev:consumer": "tsx watch src/kafka/consumer.ts",
+    "start:consumer": "node dist/kafka/consumer.js"
   },
   "keywords": [],
   "author": "",
@@ -36,7 +40,8 @@
     "jsonwebtoken": "^9.0.3",
     "kafkajs": "^2.2.4",
     "pg": "^8.23.0",
-    "ws": "^8.23.4"
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@testcontainers/postgresql": "^11.14.0",
