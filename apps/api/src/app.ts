@@ -1,3 +1,4 @@
+import notificationRouter from "./routes/notification.routes.ts";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -23,6 +24,7 @@ app.use(express.json());
 app.use(cookieParser());
 app.use("/api/v1", healthRouter);
 app.use("/api/v1", stocksRouter);
+app.use("/api/v1/notifications", notificationRouter);
 app.use("/api/v1/wallet", walletRouter);
 app.use("/api/v1/watchlist", watchlistRouter);
 app.use("/api/v1", authRouter);
