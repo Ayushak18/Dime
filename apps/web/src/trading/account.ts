@@ -61,15 +61,15 @@ export class Rejected extends Error {}
 export async function request<T>(
   account: string,
   path: string,
-  ticket?: Ticket | "DELETE",
+  ticket?: Ticket | "DELETE" | "PATCH",
 ): Promise<T> {
   const send = () =>
     fetch(api + path, {
       credentials: "include",
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
-      ...(ticket === "DELETE"
-        ? { method: "DELETE" }
+      ...(typeof ticket === "string"
+        ? { method: ticket }
         : ticket && {
             method: "POST",
             headers: {
@@ -141,6 +141,7 @@ export function usePortfolio(account: string, expire: () => void) {
   }, [account, expire, revision]);
   return {
     account,
+    revision,
     portfolio,
     error,
     reload,

@@ -1112,3 +1112,180 @@ dialog.order-ticket {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.alerts,
+.bell {
+  position: relative;
+}
+.bell {
+  width: 39px;
+  height: 39px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #415676;
+}
+.bell:hover,
+.bell[aria-expanded="true"] {
+  background: #edf3ff;
+  color: var(--blue);
+}
+.bell > span {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  font-size: 11px;
+  line-height: 16px;
+  min-width: 20px;
+  border: 2px solid white;
+  border-radius: 18px;
+  background: var(--blue);
+  color: white;
+  font-weight: 700;
+  padding: 0 4px;
+}
+.alert-panel,
+.alert-toast {
+  z-index: 12;
+  background: white;
+  width: min(380px, 92vw);
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  box-shadow:
+    0 16px 50px #182f5b24,
+    0 2px 6px #14244208;
+  font-size: 13px;
+  color: var(--ink);
+  text-align: left;
+}
+.alert-panel {
+  position: absolute;
+  top: 49px;
+  right: 0;
+  max-height: min(512px, 75dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.alert-head {
+  position: sticky;
+  top: 0;
+  background: white;
+  padding: 17px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.alert-head h2 {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.35px;
+}
+.alert-head button,
+.alert-panel p button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue);
+}
+.alert-panel p {
+  padding: 20px;
+  text-align: center;
+}
+.alert-panel p:not([role]) {
+  color: var(--muted);
+}
+.alert-row,
+.alert-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 12px 15px 17px;
+}
+.alert-row {
+  border-top: 1px solid #eaf0f8;
+}
+.alert-row[data-unread="true"] {
+  background: #f5f8ff;
+}
+.alert-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #e5ecff;
+  color: #245eff;
+  flex: none;
+}
+.alert-icon.FILLED {
+  background: #def7ee;
+  color: #007953;
+}
+.alert-icon.PARTIAL {
+  background: #fff0d8;
+  color: #925300;
+}
+.alert-icon.FAILED,
+.alert-icon.CANCELLED {
+  background: #ffe7ee;
+  color: #be2548;
+}
+.alert-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 3px;
+}
+.alert-copy strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+.alert-copy > span {
+  color: #425776;
+}
+.alert-copy time {
+  color: var(--muted);
+  font-size: 11px;
+}
+.alert-row button,
+.alert-toast button {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  width: 32px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.alert-row button:hover,
+.alert-toast button:hover {
+  background: #e4ecff;
+}
+.alert-row button span {
+  width: 9px;
+  height: 9px;
+  background: var(--blue);
+  border-radius: 50%;
+}
+.alert-toast {
+  position: fixed;
+  right: 4vw;
+  bottom: 24px;
+}
+@media (max-width: 550px) {
+  .alert-panel {
+    position: fixed;
+    top: 64px;
+    right: 4vw;
+  }
+  .trading .bar:has(.alerts) {
+    column-gap: 7px;
+  }
+}
+@media (max-width: 365px) {
+  .trading .bar:has(.alerts) .status {
+    font-size: 10px;
+  }
+}

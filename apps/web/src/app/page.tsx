@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NotificationBell, useNotifications } from "../trading/notifications";
 import { usePortfolio } from "../trading/account";
 import { X } from "lucide-react";
 import { useWatchlist } from "../markets/use-watchlist";
@@ -21,7 +22,8 @@ function LiveDashboard({
 }) {
   const trading = usePortfolio(user.id, onExit);
   const watchlist = useWatchlist(user.id);
-  const { stocks, status } = useMarket(user, onExit);
+  const inbox = useNotifications(user.id, onExit, trading.refresh);
+  const { stocks, status } = useMarket(user, onExit, inbox.sync);
   const [error, setError] = useState(false);
   return (
     <Dashboard
@@ -31,27 +33,30 @@ function LiveDashboard({
       status={status}
       accountId={user.id}
       accountControl={
-        <details className="account">
-          <summary aria-label="Account">
-            {user.email.slice(0, 2).toUpperCase()}
-          </summary>
-          <div>
-            <span>{user.email}</span>
-            {error && <p role="alert">Logout failed. Please retry.</p>}
-            <button
-              onClick={async () => {
-                try {
-                  await auth("logout");
-                  onExit();
-                } catch {
-                  setError(true);
-                }
-              }}
-            >
-              Sign out
-            </button>
-          </div>
-        </details>
+        <>
+          <NotificationBell {...inbox} />
+          <details className="account">
+            <summary aria-label="Account">
+              {user.email.slice(0, 2).toUpperCase()}
+            </summary>
+            <div>
+              <span>{user.email}</span>
+              {error && <p role="alert">Logout failed. Please retry.</p>}
+              <button
+                onClick={async () => {
+                  try {
+                    await auth("logout");
+                    onExit();
+                  } catch {
+                    setError(true);
+                  }
+                }}
+              >
+                Sign out
+              </button>
+            </div>
+          </details>
+        </>
       }
     />
   );

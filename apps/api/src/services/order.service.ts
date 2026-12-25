@@ -41,7 +41,7 @@ async function fillResting(tx: Tx, stockId: string, maker: Resting, quantity: nu
     where: { id: maker.id },
     data: { remaining, status: remaining ? "PARTIALLY_FILLED" : "FILLED" },
   });
-  await recordOrder(tx, "OrderFillUpdated", updated);
+  await recordOrder(tx, "OrderFillUpdated", updated, { quantity, averagePriceCents: price });
 }
 
 type Submission = {
@@ -74,7 +74,12 @@ async function place(tx: Tx, input: Submission, orders: Resting[], quote: number
   const incoming = waitingId
     ? await tx.order.update({ where: { id: waitingId }, data: { status, remaining, triggeredAt: new Date() } })
     : await tx.order.create({ data: { ...input, status, remaining, createdAt: new Date() } });
-  await recordOrder(tx, waitingId ? "OrderTriggered" : "OrderPlaced", incoming);
+  // Exclude the reservation on unfilled shares from this execution's average.
+  const filled = BigInt(quantity - remaining);
+  const spent = required - BigInt(boundary) * BigInt(remaining);
+  await recordOrder(tx, waitingId ? "OrderTriggered" : "OrderPlaced", incoming, filled ? {
+    quantity: Number(filled), averagePriceCents: Number((spent + filled / 2n) / filled),
+  } : undefined);
   for (const { maker, quantity: size, priceCents } of plan.fills) {
     await fillResting(tx, stockId, maker, size, priceCents);
     await settle(tx, stockId, incoming, size, priceCents);

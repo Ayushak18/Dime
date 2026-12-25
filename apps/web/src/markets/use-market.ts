@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { appendQuotes, type Stock } from "./prices";
 
 export const api =
@@ -41,7 +41,12 @@ export async function currentUser() {
 }
 
 // A single socket serves all cards. Keep sample history separate from live rows.
-export function useMarket(account: Account | null, expire: () => void) {
+export function useMarket(
+  account: Account | null,
+  expire: () => void,
+  onNotifications: (id?: string) => void,
+) {
+  const syncNotifications = useEffectEvent(onNotifications);
   const [stocks, setStocks] = useState<Stock[]>([]);
   const [status, setStatus] = useState<Connection>("Connecting");
   useEffect(() => {
@@ -76,6 +81,8 @@ export function useMarket(account: Account | null, expire: () => void) {
         const socket = new WebSocket(api.replace(/^http/, "ws") + "/ws");
         ws = socket;
         socket.onopen = () => {
+          if (stopped) return;
+          syncNotifications();
           lastTick = Date.now();
           socket.send(
             JSON.stringify({
@@ -87,6 +94,7 @@ export function useMarket(account: Account | null, expire: () => void) {
         socket.onmessage = ({ data }) => {
           if (stopped) return;
           const message = JSON.parse(data);
+          if (message.type === "notifications") syncNotifications(message.id);
           if (message.type === "prices") {
             failures = 0;
             lastTick = Date.now();

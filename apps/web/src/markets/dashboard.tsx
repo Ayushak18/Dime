@@ -215,6 +215,7 @@ export function Dashboard({
           ))}
         {trading && tab === "Activity" ? (
           <Activity
+            revision={trading.revision}
             pending={trading.portfolio?.openOrders}
             refresh={trading.refresh}
             account={trading.account}

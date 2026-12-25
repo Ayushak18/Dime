@@ -26,6 +26,7 @@ model Stock {
 }
 
 model User {
+  notifications Notification[]
   wallet        Wallet?
   watchlist     WatchlistEntry[]
   id            String           @id @default(cuid())
@@ -196,4 +197,19 @@ model RejectedTradingEvent {
   receivedAt DateTime @default(now())
 
   @@id([topic, partition, offset])
+}
+
+model Notification {
+  id         String    @id @db.Uuid
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId    String
+  kind       String
+  message    String
+  occurredAt DateTime
+  createdAt  DateTime  @default(now())
+  readAt     DateTime?
+
+  @@index([userId, createdAt, id])
+  @@index([userId, readAt])
 }
