@@ -391,6 +391,319 @@
       ]
     },
     {
+      "name": "Market Orders",
+      "description": "Run Login first. Buy two simulated AAPL shares, check Holdings, then sell one. Repeat a request with its original Idempotency-Key to see the same fill. Change the header for a new order. Sample prices are illustrative.",
+      "item": [
+        {
+          "name": "Buy AAPL",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "demo-buy-1"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Run Login first. Buy two simulated AAPL shares, check Holdings, then sell one. Repeat a request with its original Idempotency-Key to see the same fill. Change the header for a new order. Sample prices are illustrative.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Filled",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "demo-buy-1"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/orders",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ]
+                },
+                "description": "Run Login first. Buy two simulated AAPL shares, check Holdings, then sell one. Repeat a request with its original Idempotency-Key to see the same fill. Change the header for a new order. Sample prices are illustrative.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"order-1\",\n    \"side\": \"BUY\",\n    \"quantity\": 2,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T09:00:00.000Z\",\n    \"trades\": [\n      {\n        \"id\": \"trade-1\",\n        \"quantity\": 2,\n        \"priceCents\": 15000,\n        \"executedAt\": \"2026-12-25T09:00:00.000Z\"\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Holdings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/holdings",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "holdings"
+              ]
+            },
+            "description": "Open positions with total cost and rounded average price in cents."
+          },
+          "response": [
+            {
+              "name": "Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/holdings",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "holdings"
+                  ]
+                },
+                "description": "Open positions with total cost and rounded average price in cents."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"quantity\": 2,\n      \"costBasisCents\": \"30000\",\n      \"averagePriceCents\": \"15000\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Sell AAPL",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "demo-sell-1"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Run Login first. Buy two simulated AAPL shares, check Holdings, then sell one. Repeat a request with its original Idempotency-Key to see the same fill. Change the header for a new order. Sample prices are illustrative.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"SELL\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Filled",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "demo-sell-1"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/orders",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ]
+                },
+                "description": "Run Login first. Buy two simulated AAPL shares, check Holdings, then sell one. Repeat a request with its original Idempotency-Key to see the same fill. Change the header for a new order. Sample prices are illustrative.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"SELL\",\n  \"quantity\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"order-2\",\n    \"side\": \"SELL\",\n    \"quantity\": 1,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T09:00:00.000Z\",\n    \"trades\": [\n      {\n        \"id\": \"trade-2\",\n        \"quantity\": 1,\n        \"priceCents\": 15000,\n        \"executedAt\": \"2026-12-25T09:00:00.000Z\"\n      }\n    ]\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Order History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Latest 50 filled orders with their trades. Example shows the first buy."
+          },
+          "response": [
+            {
+              "name": "Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/orders",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ]
+                },
+                "description": "Latest 50 filled orders with their trades. Example shows the first buy."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": [\n    {\n      \"id\": \"order-1\",\n      \"side\": \"BUY\",\n      \"quantity\": 2,\n      \"stock\": {\n        \"symbol\": \"AAPL\"\n      },\n      \"createdAt\": \"2026-12-25T09:00:00.000Z\",\n      \"trades\": [\n        {\n          \"id\": \"trade-1\",\n          \"quantity\": 2,\n          \"priceCents\": 15000,\n          \"executedAt\": \"2026-12-25T09:00:00.000Z\"\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Trade History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/trades",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "trades"
+              ]
+            },
+            "description": "Latest 50 executions. Match the trade ID to the wallet transaction."
+          },
+          "response": [
+            {
+              "name": "Success",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/trades",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "trades"
+                  ]
+                },
+                "description": "Latest 50 executions. Match the trade ID to the wallet transaction."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": [\n    {\n      \"id\": \"trade-1\",\n      \"quantity\": 2,\n      \"priceCents\": 15000,\n      \"executedAt\": \"2026-12-25T09:00:00.000Z\",\n      \"orderId\": \"order-1\",\n      \"order\": {\n        \"side\": \"BUY\",\n        \"stock\": {\n          \"symbol\": \"AAPL\"\n        }\n      }\n    }\n  ]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Logout",
       "event": [
         {

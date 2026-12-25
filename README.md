@@ -108,6 +108,10 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 | GET | `/api/v1/health` | Health check |
 | GET | `/api/v1/wallet` | Signed-in user's simulated USD balance in cents |
 | GET | `/api/v1/wallet/transactions` | Latest 50 wallet entries, newest first |
+| POST | `/api/v1/orders` | Submit a simulated market buy or sell with an `Idempotency-Key` header |
+| GET | `/api/v1/orders` | Latest 50 filled orders and their trades |
+| GET | `/api/v1/trades` | Latest 50 executions with price in cents |
+| GET | `/api/v1/holdings` | Open positions, total cost and rounded average cost in cents |
 | GET | `/api/v1/stocks` | List stocks |
 | GET | `/api/v1/stocks/history?minutes=60` | Chronological points for each symbol. Choose 5, 15 or 60 minutes. Defaults to 60. |
 | GET | `/api/v1/watchlist` | List the signed-in user's starred symbols |
@@ -211,6 +215,14 @@ Each account starts with $100,000 in simulated USD. Signup creates the account, 
 For an existing installation, run `npx prisma migrate deploy --config prisma7.config.ts` and `npm run db:generate` from `apps/api`, then restart the API.
 
 In Postman, run **Login**, **Wallet Balance**, then **Wallet Transactions**. Amounts are integer cents encoded as JSON strings to preserve precision. A new account returns `"10000000"` and one `OPENING_CREDIT` entry.
+
+### Phase 8.2 — Simulated market orders
+
+After migrating and regenerating the client as above, log in and open **Market Orders** in Postman. Run **Buy AAPL**, **Holdings**, **Sell AAPL**, **Order History** and **Trade History**. Check **Wallet Transactions** for the debit and credit linked by trade ID.
+
+Send `{"symbol":"AAPL","side":"BUY","quantity":2}` with `Idempotency-Key: demo-buy-1`. Use a different key for each intentional order. A new fill returns 201. Repeating a successful request returns 200 with the original fill, even after a price change. Reusing a successful key for different inputs returns 409. Rejected requests leave no order or reserved key.
+
+Only whole shares are supported. The server uses the latest price stored in PostgreSQL, which may be stale if the simulator stops. Each order fills completely or fails. Insufficient cash or shares returns 409. A wallet row lock serializes orders for each account. The order, trade, position, wallet balance and ledger entry commit together. Partial sales retain proportional cost rounded to the nearest cent. Selling the last share removes the position.
 
 ## License
 
