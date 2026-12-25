@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { verifyAccessToken } from "../services/auth.service.ts";
 
 type Quote = { symbol: string; price: number; updatedAt: Date };
-type Client = { symbols: Set<string>; alive: boolean; expiresAt: number };
+type Client = { userId: string; symbols: Set<string>; alive: boolean; expiresAt: number };
 
 const MAX_SYMBOLS = 100;
 const MAX_BUFFER_BYTES = 256 * 1024;
@@ -73,19 +73,21 @@ export function attachPriceFeed(server: Server) {
       return reject("403 Forbidden");
     }
 
+    let owner: string;
     let expiresAt: number;
     try {
       const { accessToken } = parse(cookie ?? "");
       if (!accessToken) return reject("401 Unauthorized");
       const { exp, userId } = verifyAccessToken(accessToken);
       if (!userId || !exp) return reject("401 Unauthorized");
+      owner = userId;
       expiresAt = exp * 1000;
     } catch {
       return reject("401 Unauthorized");
     }
 
     feed.handleUpgrade(request, socket, head, (ws) => {
-      const client: Client = { symbols: new Set(), alive: true, expiresAt };
+      const client: Client = { userId: owner, symbols: new Set(), alive: true, expiresAt };
       clients.set(ws, client);
       ws.on("close", () => clients.delete(ws));
       ws.on("error", () => ws.terminate());
@@ -117,6 +119,13 @@ export function attachPriceFeed(server: Server) {
   heartbeat.unref();
 
   return {
+    notify(userId: string, id?: string) {
+      for (const [ws, client] of clients) {
+        if (client.userId !== userId) continue;
+        if (Date.now() >= client.expiresAt) ws.close(4001, "Access token expired");
+        else send(ws, { type: "notifications", id });
+      }
+    },
     publish(quotes: Quote[]) {
       for (const [ws, client] of clients) {
         if (Date.now() >= client.expiresAt) {

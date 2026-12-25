@@ -1,3 +1,4 @@
+import { notificationChannel } from "./notification-bus.ts";
 import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
 import { createRedis } from "../lib/redis.ts";
@@ -49,15 +50,21 @@ function decode(message: string) {
 export async function subscribePrices(feed: Feed) {
   const subscriber = createRedis();
   subscriber.on("message", (topic, message) => {
-    if (topic !== channel) return;
     try {
+      if (topic === notificationChannel) {
+        const { userId, id } = JSON.parse(message);
+        if (typeof userId === "string" && (id === undefined || typeof id === "string"))
+          feed.notify(userId, id);
+        return;
+      }
+      if (topic !== channel) return;
       feed.publish(decode(message));
     } catch (error) {
-      console.error("Rejected price batch:", error);
+      console.error("Rejected Redis message:", error);
     }
   });
   async function subscribe() {
-    await subscriber.subscribe(channel);
+    await subscriber.subscribe(channel, notificationChannel);
     // Browsers reconnect and reload PostgreSQL history after a Pub/Sub gap.
     feed.reconnectClients();
   }
