@@ -25,14 +25,15 @@ router.get("/", async (req, res) => {
 router.get("/transactions", async (req, res) => {
   const rows = await prisma.walletTransaction.findMany({
     where: { userId: req.userId! },
-    select: { id: true, type: true, amountCents: true, createdAt: true },
+    select: { id: true, tradeId: true, type: true, amountCents: true, createdAt: true },
     orderBy: { id: "desc" },
     take: 50,
   });
   res.json({
     status: "ok",
-    data: rows.map(row => ({
+    data: rows.map(({ tradeId, ...row }) => ({
       ...row,
+      ...(tradeId ? { tradeId } : {}),
       id: row.id.toString(),
       amountCents: row.amountCents.toString(),
     })),
