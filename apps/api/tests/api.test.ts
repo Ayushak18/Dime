@@ -653,3 +653,82 @@ it("rolls back wallet, position, order and fill if the ledger fails", async () =
   }
   await submit("rollback", buy).expect(201);
 });
+
+const portfolioUrl = api + "/portfolio";
+
+it("protects portfolios and shows an empty account even when another user has positions", async () => {
+  await request(app).get(portfolioUrl).expect(401);
+  const { submit } = await tradingAccount();
+  await submit("first", buy).expect(201);
+  const other = request.agent(app);
+  const account = { ...credentials, email: "portfolio@example.test" };
+  await other.post(auth + "/signup").send(account).expect(201);
+  await other.post(auth + "/login").send(account).expect(200);
+  const owner = await prisma.wallet.findFirstOrThrow({ where: { holdings: { some: {} } } });
+  const result = await other.get(portfolioUrl).query({ userId: owner.userId })
+    .expect("Cache-Control", "private, no-store").expect(200);
+  expect(result.body.data).toEqual({
+    currency: "USD", openingBalanceCents: "10000000", cashCents: "10000000",
+    investedCents: "0", marketValueCents: "0", portfolioValueCents: "10000000",
+    realizedPnlCents: "0", unrealizedPnlCents: "0", totalPnlCents: "0",
+    openReturnPercent: null, accountReturnPercent: "0.00", positions: [],
+  });
+});
+
+it("separates open returns from account returns and retains realized P&L after closing", async () => {
+  const { client, submit, quote } = await tradingAccount();
+  const snapshot = async () => (await client.get(portfolioUrl).expect(200)).body.data;
+  await submit("buy", { ...buy, quantity: 10 }).expect(201);
+  await quote(18000);
+  expect(await snapshot()).toMatchObject({
+    cashCents: "9850000", investedCents: "150000", marketValueCents: "180000",
+    portfolioValueCents: "10030000", totalPnlCents: "30000", realizedPnlCents: "0",
+    unrealizedPnlCents: "30000", openReturnPercent: "20.00", accountReturnPercent: "0.30",
+    positions: [{ symbol: "AAPL", quantity: 10, priceCents: "18000", averagePriceCents: "15000",
+      quoteUpdatedAt: expect.any(String), returnPercent: "20.00" }],
+  });
+  await submit("partial", { ...sell, quantity: 4 }).expect(201);
+  await quote(12000);
+  expect(await snapshot()).toMatchObject({
+    cashCents: "9922000", investedCents: "90000", marketValueCents: "72000",
+    realizedPnlCents: "12000", unrealizedPnlCents: "-18000", totalPnlCents: "-6000",
+    openReturnPercent: "-20.00", accountReturnPercent: "-0.06",
+  });
+  await submit("close", { ...sell, quantity: 6 }).expect(201);
+  await quote(20000);
+  expect(await snapshot()).toMatchObject({
+    realizedPnlCents: "-6000", unrealizedPnlCents: "0", totalPnlCents: "-6000",
+    portfolioValueCents: "9994000", openReturnPercent: null, positions: [],
+  });
+});
+
+it("weights multiple symbols by cost and keeps partial-sale rounding in the cost basis", async () => {
+  const { client, submit, quote } = await tradingAccount(10000);
+  await submit("a", buy).expect(201);
+  await quote(10001);
+  await submit("b", { ...buy, quantity: 1 }).expect(201);
+  await submit("c", { ...sell, quantity: 1 }).expect(201);
+  await prisma.stock.create({ data: { name: "Microsoft", symbol: "MSFT", priceCents: 20000 } });
+  await submit("d", { ...buy, symbol: "MSFT", quantity: 1 }).expect(201);
+  await prisma.stock.update({ where: { symbol: "MSFT" }, data: { priceCents: 19999 } });
+  await quote(11000);
+  const result = await client.get(portfolioUrl).expect(200);
+  expect(result.body.data).toMatchObject({
+    investedCents: "40001", marketValueCents: "41999", realizedPnlCents: "1",
+    unrealizedPnlCents: "1998", totalPnlCents: "1999", openReturnPercent: "4.99",
+    positions: [
+      { symbol: "AAPL", costBasisCents: "20001", unrealizedPnlCents: "1999", returnPercent: "9.99" },
+      { symbol: "MSFT", costBasisCents: "20000", unrealizedPnlCents: "-1", returnPercent: "-0.01" },
+    ],
+  });
+});
+
+it("keeps portfolio value exact when market value exceeds the safe integer range", async () => {
+  const { client, submit, quote } = await tradingAccount(1);
+  await submit("large", { ...buy, quantity: 9999999 }).expect(201);
+  await quote(2147483647);
+  const result = await client.get(portfolioUrl).expect(200);
+  const value = 9999999n * 2147483647n;
+  expect(result.body.data.marketValueCents).toBe(value.toString());
+  expect(result.body.data.portfolioValueCents).toBe((value + 1n).toString());
+});
