@@ -192,7 +192,14 @@ export function Dashboard({
         {notice && (
           <div role="status" className="fill-notice">
             {notice}
-            <button onClick={() => setTab("Activity")}>View activity</button>
+            <button
+              onClick={() => {
+                setNotice("");
+                setTab("Activity");
+              }}
+            >
+              View activity
+            </button>
           </div>
         )}
         {trading &&
@@ -208,6 +215,8 @@ export function Dashboard({
           ))}
         {trading && tab === "Activity" ? (
           <Activity
+            pending={trading.portfolio?.openOrders}
+            refresh={trading.refresh}
             account={trading.account}
             expire={trading.expire}
             open={openStock}
@@ -278,7 +287,8 @@ export function Dashboard({
                           disabled={
                             status !== "Live" ||
                             !summary.positions.some(
-                              (p) => p.symbol === current.symbol,
+                              (p) =>
+                                p.symbol === current.symbol && p.available > 0,
                             )
                           }
                           onClick={() => {
@@ -341,10 +351,10 @@ export function Dashboard({
           <OrderTicket
             account={trading.account}
             draft={draft}
-            cash={summary.cash}
+            cash={summary.available}
             held={
               summary.positions.find((p) => p.symbol === draft.symbol)
-                ?.quantity ?? 0
+                ?.available ?? 0
             }
             price={quote(ticketStock)}
             live={status === "Live" && !trading.error}

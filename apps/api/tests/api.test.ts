@@ -669,6 +669,7 @@ it("protects portfolios and shows an empty account even when another user has po
     .expect("Cache-Control", "private, no-store").expect(200);
   expect(result.body.data).toEqual({
     currency: "USD", openingBalanceCents: "10000000", cashCents: "10000000",
+    availableCashCents: "10000000", reservedCashCents: "0", openOrders: [],
     investedCents: "0", marketValueCents: "0", portfolioValueCents: "10000000",
     realizedPnlCents: "0", unrealizedPnlCents: "0", totalPnlCents: "0",
     openReturnPercent: null, accountReturnPercent: "0.00", positions: [],
@@ -731,4 +732,221 @@ it("keeps portfolio value exact when market value exceeds the safe integer range
   const value = 9999999n * 2147483647n;
   expect(result.body.data.marketValueCents).toBe(value.toString());
   expect(result.body.data.portfolioValueCents).toBe((value + 1n).toString());
+});
+
+async function secondTrader() {
+  const client = request.agent(app);
+  const account = { ...credentials, email: "counterparty@example.test" };
+  await client.post(auth + "/signup").send(account).expect(201);
+  await client.post(auth + "/login").send(account).expect(200);
+  return {
+    client,
+    submit: (key: string, body: object) => client.post(ordersUrl).set("Idempotency-Key", key).send(body),
+  };
+}
+
+it("reserves cash across symbols, replays only matching requests and releases once on cancellation", async () => {
+  const { client, submit } = await tradingAccount(10000);
+  await prisma.stock.create({ data: { symbol: "MSFT", name: "Microsoft", priceCents: 20000 } });
+  const resting = { ...buy, quantity: 1000, limitPriceCents: 9999 };
+  const [a,b] = await Promise.all([submit("reserve", resting), submit("reserve", resting)]);
+  expect([a.status,b.status].sort()).toEqual([200,201]);
+  expect(a.body).toEqual(b.body);
+  const id = a.body.data.id;
+  expect(a.body.data).toMatchObject({ status: "OPEN", remaining: 1000, trades: [] });
+  await submit("reserve", { ...resting, limitPriceCents: 9998 }).expect(409);
+  await submit("other", { ...buy, symbol: "MSFT" }).expect(409);
+  expect((await client.get(portfolioUrl)).body.data).toMatchObject({
+    reservedCashCents: "9999000", availableCashCents: "1000", portfolioValueCents: "10000000",
+  });
+  const other = await secondTrader();
+  const url = ordersUrl + "/" + id;
+  await request(app).delete(url).expect(401);
+  await other.client.delete(url).expect(404);
+  const cancelled = await client.delete(url).expect(200);
+  expect(cancelled.body.data.status).toBe("CANCELLED");
+  await client.delete(url).expect(200, cancelled.body);
+  await submit("reserve", resting).expect(200, cancelled.body);
+  await submit("other", { ...buy, symbol: "MSFT" }).expect(201);
+  expect((await client.get(ordersUrl + "?status=open")).body.data).toEqual([]);
+});
+
+it("matches multiple sellers' price levels in order, settles both wallets and releases unsold shares", async () => {
+  const seller = await tradingAccount(10000);
+  const buyer = await secondTrader();
+  await seller.submit("own", { ...buy, quantity: 5 }).expect(201);
+  const high = await seller.submit("high", { ...sell, quantity: 3, limitPriceCents: 12000 }).expect(201);
+  await seller.submit("cheap", { ...sell, limitPriceCents: 11000 }).expect(201);
+  await seller.submit("sell-again", sell).expect(409);
+  await seller.submit("self", { ...buy, limitPriceCents: 13000 }).expect(409);
+  const order = await buyer.submit("take", { ...buy, quantity: 3, limitPriceCents: 12500 }).expect(201);
+  expect(order.body.data.status).toBe("FILLED");
+  expect(order.body.data.trades.map((t: { priceCents: number }) => t.priceCents).sort()).toEqual([11000,12000]);
+  const open = (await seller.client.get(ordersUrl + "?status=open")).body.data;
+  expect(open).toMatchObject([{ id: high.body.data.id, status: "PARTIALLY_FILLED", remaining: 2 }]);
+  const snapshot = (await seller.client.get(portfolioUrl)).body.data;
+  expect(snapshot.positions[0]).toMatchObject({ quantity: 2, availableQuantity: 0 });
+  expect(snapshot.cashCents).toBe("9984000");
+  expect((await buyer.client.get(walletPath)).body.data.balanceCents).toBe("9966000");
+  expect((await buyer.client.get(holdingsUrl)).body.data[0].costBasisCents).toBe("34000");
+  await seller.client.delete(ordersUrl + "/" + high.body.data.id).expect(200);
+  await seller.submit("sell-again", sell).expect(201);
+  await buyer.client.delete(ordersUrl + "/" + order.body.data.id).expect(409);
+});
+
+it("fills eligible orders on ticks in FIFO order with bounded liquidity and price improvement", async () => {
+  const { client, submit, quote } = await tradingAccount(12000);
+  const data = { ...buy, quantity: 75, limitPriceCents: 11000 };
+  await submit("first", data).expect(201);
+  const second = await submit("second", data).expect(201);
+  await simulator.tick();
+  expect(await prisma.trade.count()).toBe(0);
+  await quote(10000);
+  await simulator.tick();
+  const active = (await client.get(ordersUrl + "?status=open")).body.data;
+  expect(active).toMatchObject([{ id: second.body.data.id, remaining: 50, status: "PARTIALLY_FILLED" }]);
+  expect((await client.get(portfolioUrl)).body.data.reservedCashCents).toBe("550000");
+  await simulator.tick();
+  expect(await prisma.trade.count()).toBe(3);
+  expect((await client.get(holdingsUrl)).body.data[0].quantity).toBe(150);
+  expect((await client.get(portfolioUrl)).body.data.reservedCashCents).toBe("0");
+});
+
+it("serializes a cancellation racing a market fill and never double settles", async () => {
+  const seller = await tradingAccount();
+  const buyer = await secondTrader();
+  await seller.submit("initial", buy).expect(201);
+  const pending = await seller.submit("pending", { ...sell, limitPriceCents: 14900 }).expect(201);
+  const [cancelled, filled] = await Promise.all([
+    seller.client.delete(ordersUrl + "/" + pending.body.data.id),
+    buyer.submit("race", buy),
+  ]);
+  expect(filled.status).toBe(201);
+  expect([200,409]).toContain(cancelled.status);
+  const won = cancelled.status === 200;
+  expect(filled.body.data.trades[0].priceCents).toBe(won ? 15000 : 14900);
+  expect(await prisma.trade.count()).toBe(won ? 2 : 3);
+  expect(await prisma.order.count({where: {status: "OPEN"}})).toBe(0);
+});
+
+it("rejects invalid limits and rolls back both sides when settlement fails", async () => {
+  const seller = await tradingAccount();
+  const buyer = await secondTrader();
+  for (const limitPriceCents of [0,-1,1.5,"12",null,2147483648]) {
+    await buyer.submit("bad", { ...buy, limitPriceCents }).expect(400);
+  }
+  await seller.submit("initial", buy).expect(201);
+  await seller.submit("pending", { ...sell, limitPriceCents: 16000 }).expect(201);
+  const user = await prisma.user.findUniqueOrThrow({ where: { email: "counterparty@example.test" } });
+  const { executeOrder } = await import("../src/services/order.service.ts");
+  await prisma.$executeRaw`ALTER TABLE "WalletTransaction" ADD CONSTRAINT block_debit CHECK ("type" <> 'BUY') NOT VALID`;
+  try {
+    await expect(executeOrder(user.id, { ...buy, side: "BUY", key: "take", limitPriceCents: 16000 })).rejects.toThrow();
+    expect(await prisma.trade.count()).toBe(1);
+    expect(await prisma.order.count()).toBe(2);
+    expect((await seller.client.get(holdingsUrl)).body.data[0].quantity).toBe(2);
+    expect((await seller.client.get(ordersUrl + "?status=open")).body.data[0].remaining).toBe(2);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "WalletTransaction" DROP CONSTRAINT block_debit`;
+  }
+});
+
+async function triggerQuote(priceCents: number) {
+  const { matchQuote } = await import("../src/services/order.service.ts");
+  return prisma.$transaction(async tx => {
+    const stock = await tx.stock.update({ where: { symbol: "AAPL" }, data: { priceCents } });
+    await matchQuote(tx, stock.id, priceCents);
+  });
+}
+
+it("keeps a buy stop off the book until the trigger and replays the same market fill", async () => {
+  const { client, submit } = await tradingAccount(23000);
+  const stop = { ...buy, stopPriceCents: 25000 };
+  const pending = await submit("breakout", stop).expect(201);
+  expect(pending.body.data).toMatchObject({status:"WAITING", remaining:2, trades:[]});
+  await submit("breakout", { ...stop, stopPriceCents: 26000 }).expect(409);
+  await submit("breakout", { ...stop, limitPriceCents: 25500 }).expect(409);
+  const snapshot = (await client.get(portfolioUrl)).body.data;
+  expect(snapshot.reservedCashCents).toBe("50000");
+  expect(snapshot.openOrders[0].stopPriceCents).toBe(25000);
+  await triggerQuote(24999);
+  expect(await prisma.trade.count()).toBe(0);
+  await triggerQuote(26000);
+  await triggerQuote(27000);
+  const replay = await submit("breakout", stop).expect(200);
+  expect(replay.body.data).toMatchObject({id:pending.body.data.id,status:"FILLED",remaining:0,
+    triggeredAt:expect.any(String),trades:[{quantity:2,priceCents:26000}]});
+  expect(await prisma.trade.count()).toBe(1);
+  expect((await client.get(portfolioUrl)).body.data.availableCashCents).toBe("9948000");
+});
+
+it("activates a stop limit once and waits through a gap until a qualifying price", async () => {
+  const {client,submit} = await tradingAccount(23000);
+  await submit("gap",{...buy,stopPriceCents:25000,limitPriceCents:25200}).expect(201);
+  await triggerQuote(24000);
+  expect(await prisma.trade.count()).toBe(0);
+  await triggerQuote(26000);
+  const active = (await client.get(ordersUrl+"?status=open")).body.data[0];
+  expect(active).toMatchObject({status:"OPEN",triggeredAt:expect.any(String),remaining:2,trades:[]});
+  await triggerQuote(25500);
+  await triggerQuote(24900);
+  const filled = (await client.get(ordersUrl)).body.data[0];
+  expect(filled).toMatchObject({status:"FILLED",triggeredAt:active.triggeredAt,trades:[{priceCents:24900}]});
+});
+
+it("reserves sell stops, supports cancellation and triggers on equality", async () => {
+  const {client,submit} = await tradingAccount(15000);
+  await submit("own",buy).expect(201);
+  const stop = {...sell,stopPriceCents:14000};
+  const first = await submit("cancel",stop).expect(201);
+  await submit("double",sell).expect(409);
+  await client.delete(ordersUrl+"/"+first.body.data.id).expect(200);
+  await submit("exit",stop).expect(201);
+  await triggerQuote(14001);
+  expect(await prisma.holding.count()).toBe(1);
+  await triggerQuote(14000);
+  expect(await prisma.holding.count()).toBe(0);
+  expect(await prisma.trade.count()).toBe(2);
+  expect((await client.get(portfolioUrl)).body.data.realizedPnlCents).toBe("-2000");
+});
+
+it("cancels a stop that gaps beyond free cash without spending other reservations", async () => {
+  const {client,submit} = await tradingAccount(10000);
+  await submit("other",{...buy,limitPriceCents:5000,quantity:500}).expect(201);
+  await submit("gap",{...buy,stopPriceCents:15000,quantity:500}).expect(201);
+  await triggerQuote(15001);
+  const order = (await client.get(ordersUrl)).body.data.find((o:{stopPriceCents:number})=>o.stopPriceCents);
+  expect(order).toMatchObject({status:"CANCELLED",cancelReason:"Insufficient funds",trades:[]});
+  expect((await client.get(portfolioUrl)).body.data.availableCashCents).toBe("7500000");
+  expect(await prisma.trade.count()).toBe(0);
+});
+
+it("validates stop prices on the server and prevents execution before activation", async () => {
+  const {submit}=await tradingAccount(10000);
+  for(const stopPriceCents of [0,1.2,null,"11000",9999,10000,2147483648]){
+    await submit("invalid",{...buy,stopPriceCents}).expect(400);
+  }
+  await submit("wrong-side",{...sell,stopPriceCents:10100}).expect(400);
+  await submit("wait",{...buy,stopPriceCents:12000,limitPriceCents:12200}).expect(201);
+  const other=await secondTrader();
+  await other.submit("buy",buy).expect(201);
+  await other.submit("offer",{...sell,limitPriceCents:11500}).expect(201);
+  expect(await prisma.trade.count()).toBe(1);
+  await triggerQuote(12000);
+  expect(await prisma.trade.count()).toBe(3);
+  expect(await prisma.trade.count({where:{priceCents:11500}})).toBe(2);
+});
+
+it("keeps a triggered sell limit active after a gap down, including partial cancellation",async()=>{
+  const {client,submit}=await tradingAccount(15000);
+  await submit("own",{...buy,quantity:110}).expect(201);
+  const result=await submit("stop-limit",{...sell,quantity:110,stopPriceCents:14000,limitPriceCents:13900}).expect(201);
+  await triggerQuote(13800);
+  expect(await prisma.trade.count()).toBe(1);
+  await triggerQuote(13900);
+  const partial=(await client.get(ordersUrl+"?status=open")).body.data[0];
+  expect(partial).toMatchObject({remaining:10,status:"PARTIALLY_FILLED"});
+  await client.delete(ordersUrl+"/"+result.body.data.id).expect(200);
+  await triggerQuote(14500);
+  expect((await client.get(portfolioUrl)).body.data.positions[0].availableQuantity).toBe(10);
 });

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { BalanceStrip, Holdings } from "./portfolio";
+import { BalanceStrip, Holdings, OpenOrders } from "./portfolio";
 import { valuation } from "./account";
 import { OrderTicket } from "./order-ticket";
 
@@ -64,6 +64,55 @@ export const Buy: Story = {
       submitOrder={async () => {
         throw new Error("Preview only");
       }}
+    />
+  ),
+};
+
+export const RestingLimits: Story = {
+  render: () => (
+    <OpenOrders
+      busy={false}
+      cancel={() => {}}
+      pending={[
+        {
+          id: "wait",
+          symbol: "AAPL",
+          quantity: 5,
+          remaining: 5,
+          side: "BUY",
+          limitPriceCents: null,
+          stopPriceCents: 19000,
+          status: "WAITING",
+        },
+        {
+          id: "gap",
+          symbol: "MSFT",
+          quantity: 2,
+          remaining: 2,
+          side: "SELL",
+          limitPriceCents: 39900,
+          stopPriceCents: 40000,
+          status: "OPEN",
+        },
+        {
+          id: "one",
+          symbol: "AAPL",
+          quantity: 125,
+          remaining: 25,
+          side: "BUY",
+          limitPriceCents: 14999,
+          status: "PARTIALLY_FILLED",
+        },
+        {
+          id: "two",
+          symbol: "MSFT",
+          quantity: 3,
+          remaining: 3,
+          side: "SELL",
+          limitPriceCents: 50100,
+          status: "OPEN",
+        },
+      ]}
     />
   ),
 };

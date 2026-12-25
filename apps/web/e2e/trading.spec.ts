@@ -160,6 +160,21 @@ for (const width of [1440, 390]) {
       await fits();
       await page.locator(".trade-list button").click();
       await button("Sell").click();
+      await button("Limit").click();
+      await expect(
+        page.getByLabel("Limit price (USD)"),
+      ).toHaveAccessibleDescription(
+        /at or above it, your order can fill right away/,
+      );
+      await button("Market").click();
+      await expect(page.locator("#order-info")).toContainText("Sell now");
+      await button("Stop").click();
+      await expect(page.locator("#order-info")).toContainText("market sell");
+      await page.getByLabel("Stop price (USD)").fill("111");
+      await expect(button("Review order")).toBeDisabled();
+      await button("Stop Limit").click();
+      await expect(page.locator("#order-info")).toContainText("sell limit");
+      await button("Market").click();
       await quantity.fill("3");
       await expect(button("Review order")).toBeDisabled();
       await quantity.fill("1");
@@ -178,4 +193,157 @@ for (const width of [1440, 390]) {
       expect(errors).toEqual([]);
     },
   );
+}
+
+for (const width of [1440, 390]) {
+  for (const kind of ["Limit", "Stop", "Stop Limit"]) {
+    const stop = kind !== "Limit";
+    const limit = kind !== "Stop";
+    const prices = {
+      ...(stop && { stopPriceCents: 10500 }),
+      ...(limit && { limitPriceCents: stop ? 10600 : 9950 }),
+    };
+    const reserve = (prices.limitPriceCents ?? prices.stopPriceCents!) * 3;
+    test(
+      "place and cancel " + kind + " at " + width + "px",
+      async ({ page }) => {
+        await page.setViewportSize({ width, height: 880 });
+        await page.addInitScript(() =>
+          localStorage.setItem("dime:signed-in", "1"),
+        );
+        const order = {
+          id: "pending",
+          stock: { symbol: "AAPL" },
+          symbol: "AAPL",
+          side: "BUY",
+          quantity: 3,
+          remaining: 3,
+          status: stop ? "WAITING" : "OPEN",
+          ...prices,
+          trades: [],
+        };
+        let sent = false,
+          cancelled = false;
+        await page.routeWebSocket("**/api/v1/ws", (ws) =>
+          ws.onMessage(() =>
+            ws.send(
+              JSON.stringify({
+                type: "prices",
+                data: [
+                  {
+                    symbol: "AAPL",
+                    price: 100,
+                    updatedAt: new Date().toISOString(),
+                  },
+                ],
+              }),
+            ),
+          ),
+        );
+        await page.route("**/api/v1/**", (route) => {
+          const req = route.request(),
+            path = new URL(req.url()).pathname;
+          const ok = (data: unknown) =>
+            route.fulfill({ json: { status: "ok", data } });
+          if (path.endsWith("/auth/me"))
+            return ok({ id: "limit", email: "limit@example.test" });
+          if (path.endsWith("/watchlist")) return ok([]);
+          if (path.endsWith("/stocks/history"))
+            return ok([
+              {
+                symbol: "AAPL",
+                name: "Apple",
+                points: [{ time: Date.now() - 3000, price: 100 }],
+              },
+            ]);
+          if (path.endsWith("/portfolio")) {
+            const reserved = sent && !cancelled ? reserve : 0;
+            return ok({
+              cashCents: "10000000",
+              openingBalanceCents: "10000000",
+              availableCashCents: String(10000000 - reserved),
+              reservedCashCents: String(reserved),
+              openOrders: reserved ? [order] : [],
+              positions: [],
+              realizedPnlCents: "0",
+            });
+          }
+          if (path.endsWith("/orders/pending") && req.method() === "DELETE") {
+            cancelled = true;
+            order.status = "CANCELLED";
+            return ok(order);
+          }
+          if (path.endsWith("/orders") && req.method() === "POST") {
+            expect(req.postDataJSON()).toEqual({
+              symbol: "AAPL",
+              quantity: 3,
+              side: "BUY",
+              ...prices,
+            });
+            expect(req.headers()["idempotency-key"]).toBeTruthy();
+            sent = true;
+            return ok(order);
+          }
+          if (path.endsWith("/orders")) return ok([order]);
+          return route.abort();
+        });
+        await page.goto("/");
+        const button = (name: string) =>
+          page.getByRole("button", { name, exact: true });
+        await button("Buy").click();
+        await expect(page.locator("#order-info")).toContainText("Buy now");
+        await button(kind).click();
+        await page.getByLabel("Whole shares").fill("3");
+        const trigger = page.getByLabel("Stop price (USD)");
+        const price = page.getByLabel("Limit price (USD)");
+        await expect(trigger).toHaveCount(stop ? 1 : 0);
+        await expect(price).toHaveCount(limit ? 1 : 0);
+        if (stop) {
+          await expect(trigger).toHaveAccessibleDescription(
+            limit ? /buy limit becomes active/ : /market buy is triggered/,
+          );
+          await trigger.fill("100");
+          await expect(button("Review order")).toBeDisabled();
+          await trigger.fill("105.00");
+        }
+        if (limit) {
+          if (!stop)
+            await expect(price).toHaveAccessibleDescription(
+              /at or below it, your order can fill right away/,
+            );
+          await price.fill("99.555");
+          await expect(button("Review order")).toBeDisabled();
+          await price.fill(stop ? "106.00" : "99.50");
+        }
+        await button("Review order").click();
+        if (limit) await expect(price).toHaveAttribute("readonly", "");
+        if (stop) await expect(trigger).toHaveAttribute("readonly", "");
+        expect(
+          await page
+            .getByRole("dialog")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
+        await button("Confirm buy").click();
+        await expect(
+          page.getByText("$" + (reserve / 100).toFixed(2) + " reserved"),
+        ).toBeVisible();
+        await button("View activity").click();
+        await expect(page.getByText("0 of 3 filled")).toBeVisible();
+        if (stop)
+          await expect(page.locator(".pending-row")).toContainText(
+            "Waiting for $105.00",
+          );
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+        await button("Cancel order").click();
+        await expect(page.getByText("No pending orders")).toBeVisible();
+        await expect(page.getByText(/3 of 3 cancelled/)).toBeVisible();
+        await expect(
+          page.getByText("$100,000.00", { exact: true }),
+        ).toHaveCount(2);
+        expect(cancelled).toBe(true);
+      },
+    );
+  }
 }

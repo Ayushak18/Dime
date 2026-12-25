@@ -704,6 +704,521 @@
       ]
     },
     {
+      "name": "Limit Orders",
+      "description": "Run Login, then Place Limit Buy, Open Orders, and Cancel Limit Buy. The buy reserves three cents for three AAPL shares at one cent each. For a new order, change the Idempotency-Key header. Only unfilled shares can be cancelled.",
+      "item": [
+        {
+          "name": "Place Limit Buy",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "demo-limit-buy-1"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Run Login, then Place Limit Buy, Open Orders, and Cancel Limit Buy. The buy reserves three cents for three AAPL shares at one cent each. For a new order, change the Idempotency-Key header. Only unfilled shares can be cancelled. Its response script saves the open order ID for cancellation.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 3,\n  \"limitPriceCents\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "demo-limit-buy-1"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/orders",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ]
+                },
+                "description": "Run Login, then Place Limit Buy, Open Orders, and Cancel Limit Buy. The buy reserves three cents for three AAPL shares at one cent each. For a new order, change the Idempotency-Key header. Only unfilled shares can be cancelled. Its response script saves the open order ID for cancellation.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 3,\n  \"limitPriceCents\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"order-3\",\n    \"side\": \"BUY\",\n    \"quantity\": 3,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n    \"limitPriceCents\": 1,\n    \"status\": \"OPEN\",\n    \"remaining\": 3,\n    \"cancelledAt\": null,\n    \"trades\": []\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset(\"limit_buy_id\");",
+                  "pm.test(\"Limit order accepted or replayed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "  const order = pm.response.json().data;",
+                  "  if (order.id && [\"OPEN\", \"PARTIALLY_FILLED\"].includes(order.status)) pm.collectionVariables.set(\"limit_buy_id\", order.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open Orders",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/orders?status=open",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "open"
+                }
+              ]
+            },
+            "description": "Lists all open and partially filled orders for your account."
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/orders?status=open",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "open"
+                    }
+                  ]
+                },
+                "description": "Lists all open and partially filled orders for your account."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": [\n    {\n      \"id\": \"order-3\",\n      \"side\": \"BUY\",\n      \"quantity\": 3,\n      \"stock\": {\n        \"symbol\": \"AAPL\"\n      },\n      \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n      \"limitPriceCents\": 1,\n      \"status\": \"OPEN\",\n      \"remaining\": 3,\n      \"cancelledAt\": null,\n      \"trades\": []\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Cancel Limit Buy",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/orders/{{limit_buy_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders",
+                "{{limit_buy_id}}"
+              ]
+            },
+            "description": "Cancels only the unfilled part of the order saved by Place Limit Buy."
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/orders/{{limit_buy_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{limit_buy_id}}"
+                  ]
+                },
+                "description": "Cancels only the unfilled part of the order saved by Place Limit Buy."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"order-3\",\n    \"side\": \"BUY\",\n    \"quantity\": 3,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n    \"limitPriceCents\": 1,\n    \"status\": \"CANCELLED\",\n    \"remaining\": 3,\n    \"cancelledAt\": \"2026-12-25T14:31:00.000Z\",\n    \"trades\": []\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Stop Orders",
+      "description": "Run Login, then List Stocks. Choose a stop above the current AAPL quote for buys or below it for sells. Amounts are in cents. Change the Idempotency-Key for a new order. The example orders reserve simulated cash until executed or cancelled.",
+      "item": [
+        {
+          "name": "Place Stop Buy",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "demo-stop-1"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Run Login, then List Stocks. Choose a stop above the current AAPL quote for buys or below it for sells. Amounts are in cents. Change the Idempotency-Key for a new order. The example orders reserve simulated cash until executed or cancelled. The trigger starts a market buy. Execution can cost more than the stop.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 1,\n  \"stopPriceCents\": 50000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "demo-stop-1"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/orders",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ]
+                },
+                "description": "Run Login, then List Stocks. Choose a stop above the current AAPL quote for buys or below it for sells. Amounts are in cents. Change the Idempotency-Key for a new order. The example orders reserve simulated cash until executed or cancelled. The trigger starts a market buy. Execution can cost more than the stop.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 1,\n  \"stopPriceCents\": 50000\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"stop-order\",\n    \"side\": \"BUY\",\n    \"quantity\": 1,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n    \"limitPriceCents\": null,\n    \"status\": \"WAITING\",\n    \"remaining\": 1,\n    \"cancelledAt\": null,\n    \"trades\": [],\n    \"stopPriceCents\": 50000,\n    \"triggeredAt\": null,\n    \"cancelReason\": null\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset(\"stop_buy_id\");",
+                  "pm.test(\"Stop order accepted or replayed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "  const order = pm.response.json().data;",
+                  "  if (order.id && [\"WAITING\", \"OPEN\", \"PARTIALLY_FILLED\"].includes(order.status)) pm.collectionVariables.set(\"stop_buy_id\", order.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel Stop Buy",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/orders/{{stop_buy_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders",
+                "{{stop_buy_id}}"
+              ]
+            },
+            "description": "Cancels only the unfilled part of the order saved by Place Limit Buy."
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/orders/{{stop_buy_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{stop_buy_id}}"
+                  ]
+                },
+                "description": "Cancels only the unfilled part of the order saved by Place Limit Buy."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"stop-order\",\n    \"side\": \"BUY\",\n    \"quantity\": 1,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n    \"limitPriceCents\": null,\n    \"status\": \"CANCELLED\",\n    \"remaining\": 1,\n    \"cancelledAt\": \"2026-12-25T14:31:00.000Z\",\n    \"trades\": [],\n    \"stopPriceCents\": 50000,\n    \"triggeredAt\": null,\n    \"cancelReason\": null\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Place Stop Limit Buy",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "demo-stop_limit-1"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/orders",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders"
+              ]
+            },
+            "description": "Run Login, then List Stocks. Choose a stop above the current AAPL quote for buys or below it for sells. Amounts are in cents. Change the Idempotency-Key for a new order. The example orders reserve simulated cash until executed or cancelled. After the trigger, buy only at or below the limit.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 1,\n  \"stopPriceCents\": 50000,\n  \"limitPriceCents\": 50200\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "demo-stop_limit-1"
+                  }
+                ],
+                "url": {
+                  "raw": "{{base_url}}/orders",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders"
+                  ]
+                },
+                "description": "Run Login, then List Stocks. Choose a stop above the current AAPL quote for buys or below it for sells. Amounts are in cents. Change the Idempotency-Key for a new order. The example orders reserve simulated cash until executed or cancelled. After the trigger, buy only at or below the limit.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"symbol\": \"AAPL\",\n  \"side\": \"BUY\",\n  \"quantity\": 1,\n  \"stopPriceCents\": 50000,\n  \"limitPriceCents\": 50200\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"stop_limit-order\",\n    \"side\": \"BUY\",\n    \"quantity\": 1,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n    \"limitPriceCents\": 50200,\n    \"status\": \"WAITING\",\n    \"remaining\": 1,\n    \"cancelledAt\": null,\n    \"trades\": [],\n    \"stopPriceCents\": 50000,\n    \"triggeredAt\": null,\n    \"cancelReason\": null\n  }\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset(\"stop_limit_buy_id\");",
+                  "pm.test(\"Stop order accepted or replayed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "  const order = pm.response.json().data;",
+                  "  if (order.id && [\"WAITING\", \"OPEN\", \"PARTIALLY_FILLED\"].includes(order.status)) pm.collectionVariables.set(\"stop_limit_buy_id\", order.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel Stop Limit Buy",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/orders/{{stop_limit_buy_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "orders",
+                "{{stop_limit_buy_id}}"
+              ]
+            },
+            "description": "Cancels only the unfilled part of the order saved by Place Limit Buy."
+          },
+          "response": [
+            {
+              "name": "Example",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/orders/{{stop_limit_buy_id}}",
+                  "host": [
+                    "{{base_url}}"
+                  ],
+                  "path": [
+                    "orders",
+                    "{{stop_limit_buy_id}}"
+                  ]
+                },
+                "description": "Cancels only the unfilled part of the order saved by Place Limit Buy."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"id\": \"stop_limit-order\",\n    \"side\": \"BUY\",\n    \"quantity\": 1,\n    \"stock\": {\n      \"symbol\": \"AAPL\"\n    },\n    \"createdAt\": \"2026-12-25T14:30:00.000Z\",\n    \"limitPriceCents\": 50200,\n    \"status\": \"CANCELLED\",\n    \"remaining\": 1,\n    \"cancelledAt\": \"2026-12-25T14:31:00.000Z\",\n    \"trades\": [],\n    \"stopPriceCents\": 50000,\n    \"triggeredAt\": null,\n    \"cancelReason\": null\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Portfolio",
       "request": {
         "method": "GET",
