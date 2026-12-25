@@ -167,12 +167,14 @@ export function OpenOrders({
 }
 
 export function Activity({
+  revision,
   pending,
   refresh,
   account,
   expire,
   open,
 }: {
+  revision: number;
   pending?: PendingOrder[];
   refresh: () => void;
   account: string;
@@ -226,7 +228,7 @@ export function Activity({
     return () => {
       active = false;
     };
-  }, [account, expire, attempt, change]);
+  }, [account, expire, attempt, change, revision]);
   return (
     <>
       {message && (
