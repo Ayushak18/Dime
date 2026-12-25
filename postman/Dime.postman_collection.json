@@ -151,6 +151,155 @@
       "response": []
     },
     {
+      "name": "Wallet Balance",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/wallet",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "wallet"
+          ]
+        },
+        "description": "Run Login first. Postman sends the access cookie automatically. Returns simulated USD in cents as a string. A new wallet starts at $100,000 (10000000 cents). Logging in again does not reset the balance."
+      },
+      "response": [
+        {
+          "name": "Starting balance",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/wallet",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "wallet"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json; charset=utf-8"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"currency\": \"USD\",\n    \"balanceCents\": \"10000000\"\n  }\n}"
+        },
+        {
+          "name": "Missing login cookie",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/wallet",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "wallet"
+              ]
+            }
+          },
+          "status": "Unauthorized",
+          "code": 401,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json; charset=utf-8"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": \"error\",\n  \"message\": \"Not authenticated\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "Wallet Transactions",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/wallet/transactions",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "wallet",
+            "transactions"
+          ]
+        },
+        "description": "Run Login first. Postman sends the access cookie automatically. Returns up to 50 entries, newest first. A new wallet has one opening credit. IDs and timestamps vary."
+      },
+      "response": [
+        {
+          "name": "Opening credit",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/wallet/transactions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "wallet",
+                "transactions"
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json; charset=utf-8"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": \"ok\",\n  \"data\": [\n    {\n      \"id\": \"1\",\n      \"type\": \"OPENING_CREDIT\",\n      \"amountCents\": \"10000000\",\n      \"createdAt\": \"2026-12-25T09:00:00.000Z\"\n    }\n  ]\n}"
+        },
+        {
+          "name": "Missing login cookie",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/wallet/transactions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "wallet",
+                "transactions"
+              ]
+            }
+          },
+          "status": "Unauthorized",
+          "code": 401,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json; charset=utf-8"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": \"error\",\n  \"message\": \"Not authenticated\"\n}"
+        }
+      ]
+    },
+    {
       "name": "Market Simulator",
       "description": "Get Current Mode is public. Run Login before Set Market Mode. Changes affect all users on this server. Compare List Stocks every 3 seconds and set the mode back to normal when finished. Price changes persist.",
       "item": [
