@@ -111,6 +111,7 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 | POST | `/api/v1/orders` | Submit a simulated market buy or sell with an `Idempotency-Key` header |
 | GET | `/api/v1/orders` | Latest 50 filled orders and their trades |
 | GET | `/api/v1/trades` | Latest 50 executions with price in cents |
+| GET | `/api/v1/portfolio` | Signed-in account value, positions, realized and unrealized P&L and returns |
 | GET | `/api/v1/holdings` | Open positions, total cost and rounded average cost in cents |
 | GET | `/api/v1/stocks` | List stocks |
 | GET | `/api/v1/stocks/history?minutes=60` | Chronological points for each symbol. Choose 5, 15 or 60 minutes. Defaults to 60. |
@@ -223,6 +224,16 @@ After migrating and regenerating the client as above, log in and open **Market O
 Send `{"symbol":"AAPL","side":"BUY","quantity":2}` with `Idempotency-Key: demo-buy-1`. Use a different key for each intentional order. A new fill returns 201. Repeating a successful request returns 200 with the original fill, even after a price change. Reusing a successful key for different inputs returns 409. Rejected requests leave no order or reserved key.
 
 Only whole shares are supported. The server uses the latest price stored in PostgreSQL, which may be stale if the simulator stops. Each order fills completely or fails. Insufficient cash or shares returns 409. A wallet row lock serializes orders for each account. The order, trade, position, wallet balance and ledger entry commit together. Partial sales retain proportional cost rounded to the nearest cent. Selling the last share removes the position.
+
+### Phase 8.3 — Portfolio and P&L
+
+In Postman, run **Login**, then **Portfolio**. Send it again after a simulator tick or a trade. Each response uses one PostgreSQL snapshot. Check each position's `quoteUpdatedAt` for the age of its last stored quote. Money amounts are strings in USD cents. Percentage strings are rounded to two decimal places.
+
+- Portfolio value equals cash plus the market value of open positions.
+- Unrealized P&L equals market value minus remaining cost. Realized P&L equals total P&L minus unrealized P&L, including all closed positions.
+- Open return divides unrealized P&L by remaining cost. It is null with no holdings. Account return divides total P&L by the opening credit, currently the only external cash flow.
+
+Buying ten shares at $150 and holding them at $180 gives $300 of unrealized profit. That is a 20% return on the $1,500 investment and a 0.30% return on a $100,000 account.
 
 ## License
 
