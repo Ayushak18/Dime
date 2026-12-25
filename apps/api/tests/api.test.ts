@@ -1,3 +1,4 @@
+import { consumeActivity } from "../src/kafka/activity.ts";
 import { publishNext } from "../src/kafka/outbox.ts";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
@@ -48,6 +49,8 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+  await prisma.tradingActivity.deleteMany();
+  await prisma.rejectedTradingEvent.deleteMany();
   await prisma.outboxEvent.deleteMany();
   await prisma.user.deleteMany();
   await prisma.stock.deleteMany();
@@ -1043,4 +1046,68 @@ it("allows only one claim and recovers an expired lease without accepting stale 
     await first;
   }
   expect(await prisma.outboxEvent.findFirst()).toMatchObject({ attempts: 2, publishedAt: null });
+});
+
+async function activityMessages() {
+  const { submit } = await tradingAccount();
+  await submit("activity", buy).expect(201);
+  const send = vi.fn().mockResolvedValue([]);
+  await publishNext(prisma, { send });
+  await publishNext(prisma, { send });
+  return send.mock.calls.map(([{ topic, messages }]) => ({
+    topic: String(topic), partition: 2,
+    message: { offset: "9007199254740993", key: Buffer.from(messages[0].key), value: Buffer.from(messages[0].value) },
+  }));
+}
+
+it("stores each order and trade once across concurrent duplicates and an offset commit failure", async () => {
+  const [order, trade] = await activityMessages();
+  const commitOffsets = vi.fn().mockRejectedValueOnce(new Error("lost acknowledgement")).mockResolvedValue(undefined);
+  await expect(consumeActivity(prisma, { commitOffsets }, trade)).rejects.toThrow("lost acknowledgement");
+  expect(await prisma.tradingActivity.count()).toBe(1);
+  await Promise.all([trade, order, order].map(input => consumeActivity(prisma, { commitOffsets }, input)));
+  expect(commitOffsets).toHaveBeenCalledWith([{ topic: trade.topic, partition: 2, offset: "9007199254740994" }]);
+  const rows = await prisma.tradingActivity.findMany({ orderBy: { type: "asc" } });
+  expect(rows).toMatchObject([
+    { type: "OrderPlaced", orderId: order.message.key.toString(), payload: { status: "FILLED" } },
+    { type: "TradeExecuted", payload: { priceCents: 15000, quantity: 2 } },
+  ]);
+  expect(rows[0].userId).toBe((await prisma.wallet.findFirstOrThrow()).userId);
+  expect(await prisma.trade.count()).toBe(1);
+});
+
+it("leaves Kafka unacknowledged when the activity insert fails", async () => {
+  const [order] = await activityMessages();
+  const commitOffsets = vi.fn();
+  await prisma.$executeRaw`ALTER TABLE "TradingActivity" ADD CONSTRAINT fail_activity CHECK (false)`;
+  try {
+    await expect(consumeActivity(prisma, { commitOffsets }, order)).rejects.toThrow();
+    expect(commitOffsets).not.toHaveBeenCalled();
+    expect(await prisma.rejectedTradingEvent.count()).toBe(0);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "TradingActivity" DROP CONSTRAINT fail_activity`;
+  }
+  await consumeActivity(prisma, { commitOffsets }, order);
+  expect(commitOffsets).toHaveBeenCalledOnce();
+});
+
+it("quarantines invalid records once per Kafka position and continues with valid records", async () => {
+  const [order, trade] = await activityMessages();
+  const commitOffsets = vi.fn();
+  const event = JSON.parse(order.message.value.toString());
+  const invalid = [
+    { value: Buffer.from("{") }, { value: null }, { key: Buffer.from("wrong") },
+    { value: Buffer.from(JSON.stringify({ ...event, version: 2 })) },
+    { value: Buffer.from(JSON.stringify({ ...event, payload: { ...event.payload, quantity: -1 } })) },
+    { value: trade.message.value },
+  ];
+  for (const [i, fields] of invalid.entries()) {
+    const input = { ...order, message: { ...order.message, ...fields, offset: String(i) } };
+    await consumeActivity(prisma, { commitOffsets }, input);
+  }
+  await consumeActivity(prisma, { commitOffsets }, { ...order, message: { ...order.message, offset: "1", value: null } });
+  await consumeActivity(prisma, { commitOffsets }, order);
+  expect(await prisma.rejectedTradingEvent.count()).toBe(invalid.length);
+  expect(await prisma.tradingActivity.count()).toBe(1);
+  expect(commitOffsets).toHaveBeenCalledTimes(invalid.length + 2);
 });

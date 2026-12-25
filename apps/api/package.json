@@ -19,7 +19,9 @@
     "kafka:setup": "tsx src/kafka/setup.ts",
     "kafka:smoke": "tsx src/kafka/smoke.ts",
     "dev:publisher": "tsx watch src/kafka/publisher.ts",
-    "start:publisher": "node dist/kafka/publisher.js"
+    "start:publisher": "node dist/kafka/publisher.js",
+    "dev:consumer": "tsx watch src/kafka/consumer.ts",
+    "start:consumer": "node dist/kafka/consumer.js"
   },
   "keywords": [],
   "author": "",

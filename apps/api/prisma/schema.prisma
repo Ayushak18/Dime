@@ -171,3 +171,29 @@ model OutboxEvent {
   @@index([publishedAt, sequence])
   @@index([orderId, publishedAt, sequence])
 }
+
+// An activity row is also this consumer's durable deduplication record.
+model TradingActivity {
+  eventId    String   @id @db.Uuid
+  userId     String
+  orderId    String
+  type       String
+  version    Int
+  occurredAt DateTime
+  payload    Json
+  receivedAt DateTime @default(now())
+
+  @@index([userId, occurredAt])
+}
+
+model RejectedTradingEvent {
+  topic      String
+  partition  Int
+  offset     BigInt
+  reason     String
+  messageKey Bytes?
+  value      Bytes?
+  receivedAt DateTime @default(now())
+
+  @@id([topic, partition, offset])
+}
