@@ -1,3 +1,4 @@
+import { matchQuote } from "./order.service.ts";
 import { redis } from "../lib/redis.ts";
 import prisma from "../lib/prisma.ts";
 import { nextPrice, type SimulatorMode } from "./price.ts";
@@ -24,14 +25,18 @@ export async function tick(client = redis) {
     stocks.map((stock) => {
       const priceCents = nextPrice(stock.priceCents, currentMode);
       const updatedAt = new Date();
-      // Prisma commits both writes together, independently for each symbol.
-      return prisma.stock.update({
-        where: { id: stock.id, updatedAt: stock.updatedAt },
-        data: {
-          priceCents,
-          updatedAt,
-          prices: { create: { priceCents, recordedAt: updatedAt } },
-        },
+      // A quote and its simulated fills must commit together.
+      return prisma.$transaction(async tx => {
+        const saved = await tx.stock.update({
+          where: { id: stock.id, updatedAt: stock.updatedAt },
+          data: {
+            priceCents,
+            updatedAt,
+            prices: { create: { priceCents, recordedAt: updatedAt } },
+          },
+        });
+        await matchQuote(tx, saved.id, saved.priceCents);
+        return saved;
       });
     }),
   );

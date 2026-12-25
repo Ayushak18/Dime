@@ -1,99 +1,182 @@
 import prisma from "../lib/prisma.ts";
-import type { OrderSide } from "../generated/prisma/client.ts";
+import type { OrderSide, Prisma } from "../generated/prisma/client.ts";
+import { match, SelfTrade, type Resting } from "./order-book.ts";
+import { active, checkCapacity, lockWallets, OrderError, settle } from "./settlement.ts";
 
-export type MarketOrder = {
+export { OrderError };
+type Tx = Prisma.TransactionClient;
+type Input = {
   symbol: string;
   side: OrderSide;
   quantity: number;
   key: string;
+  limitPriceCents?: number;
+  stopPriceCents?: number;
 };
-
-export class OrderError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
 
 const orderFields = {
   id: true, side: true, quantity: true, createdAt: true,
+  stopPriceCents: true, triggeredAt: true, cancelReason: true,
+  limitPriceCents: true, status: true, remaining: true, cancelledAt: true,
   stock: { select: { symbol: true } },
-  trades: { select: { id: true, quantity: true, priceCents: true, executedAt: true } },
+  trades: {
+    select: { id: true, quantity: true, priceCents: true, executedAt: true },
+    orderBy: { executedAt: "asc" },
+  },
 } as const;
 
-export async function executeOrder(userId: string, input: MarketOrder) {
-  const { key, side, symbol, quantity } = input;
-  return prisma.$transaction(async tx => {
-    // All trading writes take this lock first, including sells of different symbols.
-    const [wallet] = await tx.$queryRaw<{ balanceCents: bigint }[]>`
-      SELECT "balanceCents" FROM "Wallet" WHERE "userId" = ${userId} FOR UPDATE
-    `;
-    if (!wallet) throw new OrderError(404, "Wallet not found");
+async function book(tx: Tx, stockId: string): Promise<Resting[]> {
+  const rows = await tx.order.findMany({
+    where: { stockId, status: { in: ["OPEN", "PARTIALLY_FILLED"] } },
+    select: { id: true, userId: true, side: true, remaining: true, limitPriceCents: true, sequence: true },
+  });
+  return rows.map(row => ({ ...row, limitPriceCents: row.limitPriceCents! }));
+}
 
-    // Check after acquiring the lock so a simultaneous retry sees the first fill.
+async function fillResting(tx: Tx, stockId: string, maker: Resting, quantity: number, price: number) {
+  await settle(tx, stockId, maker, quantity, price);
+  const remaining = maker.remaining - quantity;
+  await tx.order.update({
+    where: { id: maker.id },
+    data: { remaining, status: remaining ? "PARTIALLY_FILLED" : "FILLED" },
+  });
+}
+
+type Submission = {
+  userId: string; stockId: string; key: string; side: OrderSide;
+  quantity: number; limitPriceCents: number | null;
+};
+
+// Reuse the same matching path for an immediate submission and a triggered stop.
+// Capacity checks run before any settlement. Only the triggering order's own
+// reservation is available for reuse.
+async function place(tx: Tx, input: Submission, orders: Resting[], quote: number, waitingId?: string) {
+  const { userId, stockId, side, quantity, limitPriceCents } = input;
+  const boundary = limitPriceCents ?? quote;
+  let plan;
+  try {
+    plan = match(orders, { userId, side, quantity, limitPriceCents: boundary });
+  } catch (error) {
+    if (error instanceof SelfTrade) throw new OrderError(409, "Cancel your crossing order first");
+    throw error;
+  }
+  const remaining = limitPriceCents === null ? 0 : plan.remaining;
+  const required = plan.fills.reduce((sum, f) => sum + BigInt(f.priceCents) * BigInt(f.quantity),
+    BigInt(boundary) * BigInt(plan.remaining));
+  await checkCapacity(tx, userId, stockId, side, quantity, required, waitingId);
+  const status = !remaining ? "FILLED" : remaining === quantity ? "OPEN" : "PARTIALLY_FILLED";
+  if (waitingId) {
+    // A triggered limit joins the queue now, behind existing orders at its price.
+    await tx.$executeRaw`UPDATE "Order" SET "sequence" = DEFAULT WHERE id = ${waitingId}`;
+  }
+  const incoming = waitingId
+    ? await tx.order.update({ where: { id: waitingId }, data: { status, remaining, triggeredAt: new Date() } })
+    : await tx.order.create({ data: { ...input, status, remaining, createdAt: new Date() } });
+  for (const { maker, quantity: size, priceCents } of plan.fills) {
+    await fillResting(tx, stockId, maker, size, priceCents);
+    await settle(tx, stockId, incoming, size, priceCents);
+  }
+  if (limitPriceCents === null && plan.remaining)
+    await settle(tx, stockId, incoming, plan.remaining, quote);
+  return incoming.id;
+}
+
+// The tick owns the stock lock. Lock the complete participant set before
+// activating stops so two symbols cannot take wallet locks in opposite orders.
+export async function matchQuote(tx: Tx, stockId: string, priceCents: number) {
+  const triggers = await tx.order.findMany({
+    where: { stockId, status: "WAITING", OR: [
+      { side: "BUY", stopPriceCents: { lte: priceCents } },
+      { side: "SELL", stopPriceCents: { gte: priceCents } },
+    ] },
+    orderBy: { sequence: "asc" },
+  });
+  let orders = await book(tx, stockId);
+  if (triggers.length) {
+    await lockWallets(tx, [...orders, ...triggers].map(o => o.userId));
+    for (const stop of triggers) {
+      try {
+        await place(tx, stop, orders, priceCents, stop.id);
+      } catch (error) {
+        // A price gap may exhaust free cash. Cancel only this stop. Database
+        // failures must still roll back the entire quote and all related fills.
+        if (!(error instanceof OrderError)) throw error;
+        const now = new Date();
+        await tx.order.update({ where: { id: stop.id }, data: {
+          status: "CANCELLED", triggeredAt: now, cancelledAt: now, cancelReason: error.message,
+        } });
+      }
+      orders = await book(tx, stockId);
+    }
+  }
+  if (!orders.length) return;
+  const fills = (["BUY", "SELL"] as const).flatMap(side =>
+    match(orders, { userId: null, side, quantity: 100, limitPriceCents: priceCents }).fills);
+  if (!triggers.length) await lockWallets(tx, fills.map(f => f.maker.userId));
+  for (const { maker, quantity } of fills) await fillResting(tx, stockId, maker, quantity, priceCents);
+}
+
+export async function executeOrder(userId: string, input: Input) {
+  const { key, side, symbol, quantity, limitPriceCents = null, stopPriceCents = null } = input;
+  return prisma.$transaction(async tx => {
+    const [stock] = await tx.$queryRaw<{ id: string; priceCents: number }[]>`
+      SELECT "id", "priceCents" FROM "Stock" WHERE "symbol" = ${symbol} FOR UPDATE
+    `;
+    if (!stock) throw new OrderError(404, "Unknown stock");
+    const stockId = stock.id;
+    const orders = stopPriceCents === null ? await book(tx, stockId) : [];
+    const boundary = limitPriceCents ?? stock.priceCents;
+    const opposite = orders.filter(o => o.side !== side &&
+      (side === "BUY" ? o.limitPriceCents <= boundary : o.limitPriceCents >= boundary));
+    await lockWallets(tx, [userId, ...opposite.map(o => o.userId)]);
     const existing = await tx.order.findUnique({
       where: { userId_key: { userId, key } }, select: orderFields,
     });
     if (existing) {
-      if (existing.side !== side || existing.quantity !== quantity || existing.stock.symbol !== symbol) {
+      if (existing.side !== side || existing.quantity !== quantity || existing.stock.symbol !== symbol ||
+          existing.limitPriceCents !== limitPriceCents || existing.stopPriceCents !== stopPriceCents) {
         throw new OrderError(409, "Idempotency key already used for a different order");
       }
       return { order: existing, replay: true };
     }
-
-    const stock = await tx.stock.findUnique({ where: { symbol } });
-    if (!stock) throw new OrderError(404, "Unknown stock");
     if (stock.priceCents <= 0) throw new OrderError(409, "No valid quote");
-    const stockId = stock.id;
-    const where = { userId_stockId: { userId, stockId } };
-    const holding = await tx.holding.findUnique({ where });
-    const total = BigInt(stock.priceCents) * BigInt(quantity);
-    const amountCents = side === "BUY" ? -total : total;
-
-    if (side === "BUY") {
-      if (wallet.balanceCents < total) throw new OrderError(409, "Insufficient funds");
-      if ((holding?.quantity ?? 0) + quantity > 2147483647) {
-        throw new OrderError(409, "Position exceeds maximum quantity");
-      }
-      await tx.holding.upsert({
-        where,
-        create: { userId, stockId, quantity, costBasisCents: total },
-        update: { quantity: { increment: quantity }, costBasisCents: { increment: total } },
+    const submission = { userId, stockId, key, side, quantity, limitPriceCents };
+    if (stopPriceCents !== null) {
+      if (side === "BUY" ? stopPriceCents <= stock.priceCents : stopPriceCents >= stock.priceCents)
+        throw new OrderError(400, side === "BUY" ? "Buy stop must be above the current price" : "Sell stop must be below the current price");
+      const required = BigInt(limitPriceCents ?? stopPriceCents) * BigInt(quantity);
+      await checkCapacity(tx, userId, stockId, side, quantity, required);
+      const order = await tx.order.create({
+        data: { ...submission, stopPriceCents, status: "WAITING", remaining: quantity, createdAt: new Date() },
+        select: orderFields,
       });
-    } else {
-      if (!holding || holding.quantity < quantity) throw new OrderError(409, "Insufficient shares");
-      const remaining = holding.quantity - quantity;
-      if (!remaining) {
-        await tx.holding.delete({ where });
-      } else {
-        // Allocate proportional cost to remaining shares, rounding once to the nearest cent.
-        const held = BigInt(holding.quantity);
-        const costBasisCents = (holding.costBasisCents * BigInt(remaining) + held / 2n) / held;
-        await tx.holding.update({ where, data: { quantity: remaining, costBasisCents } });
-      }
+      return { order, replay: false };
     }
-
-    await tx.wallet.update({
-      where: { userId }, data: { balanceCents: { increment: amountCents } },
-    });
-    const now = new Date();
-    const order = await tx.order.create({
-      data: {
-        userId, stockId, key, side, quantity, createdAt: now,
-        trades: { create: {
-          quantity, priceCents: stock.priceCents, executedAt: now,
-          transaction: { create: { userId, type: side, amountCents, createdAt: now } },
-        } },
-      },
-      select: orderFields,
-    });
+    const id = await place(tx, submission, opposite, stock.priceCents);
+    const order = await tx.order.findUniqueOrThrow({ where: { id }, select: orderFields });
     return { order, replay: false };
   }, { isolationLevel: "ReadCommitted" });
 }
 
-export function listOrders(userId: string) {
+export async function cancelOrder(userId: string, id: string) {
+  return prisma.$transaction(async tx => {
+    const target = await tx.order.findFirst({ where: { id, userId }, select: { stockId: true } });
+    if (!target) throw new OrderError(404, "Order not found");
+    await tx.$queryRaw`SELECT "id" FROM "Stock" WHERE "id" = ${target.stockId} FOR UPDATE`;
+    await lockWallets(tx, [userId]);
+    const current = await tx.order.findUniqueOrThrow({ where: { id }, select: orderFields });
+    if (current.status === "FILLED") throw new OrderError(409, "Order already filled");
+    if (current.status === "CANCELLED") return current;
+    return tx.order.update({
+      where: { id }, data: { status: "CANCELLED", cancelledAt: new Date() }, select: orderFields,
+    });
+  });
+}
+
+export function listOrders(userId: string, openOnly = false) {
   return prisma.order.findMany({
-    where: { userId }, select: orderFields,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50,
+    where: { userId, ...(openOnly && { status: active }) }, select: orderFields,
+    orderBy: { sequence: "desc" }, take: openOnly ? undefined : 50,
   });
 }
 
