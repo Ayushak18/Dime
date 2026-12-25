@@ -6,6 +6,7 @@ import healthRouter from "./routes/health.routes.ts";
 import stocksRouter from "./routes/stock.routes.ts";
 import authRouter from "./routes/auth.routes.ts";
 import simulatorRouter from "./routes/simulator.routes.ts";
+import walletRouter from "./routes/wallet.routes.ts";
 import watchlistRouter from "./routes/watchlist.routes.ts";
 
 const app = express();
@@ -20,6 +21,7 @@ app.use(express.json());
 app.use(cookieParser());
 app.use("/api/v1", healthRouter);
 app.use("/api/v1", stocksRouter);
+app.use("/api/v1/wallet", walletRouter);
 app.use("/api/v1/watchlist", watchlistRouter);
 app.use("/api/v1", authRouter);
 app.use("/api/v1", simulatorRouter);
