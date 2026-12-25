@@ -106,6 +106,8 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 | Method | Route | Description |
 |---|---|---|
 | GET | `/api/v1/health` | Health check |
+| GET | `/api/v1/wallet` | Signed-in user's simulated USD balance in cents |
+| GET | `/api/v1/wallet/transactions` | Latest 50 wallet entries, newest first |
 | GET | `/api/v1/stocks` | List stocks |
 | GET | `/api/v1/stocks/history?minutes=60` | Chronological points for each symbol. Choose 5, 15 or 60 minutes. Defaults to 60. |
 | GET | `/api/v1/watchlist` | List the signed-in user's starred symbols |
@@ -201,6 +203,14 @@ All processes need the same PostgreSQL database and Redis instance. Use a separa
 To try two servers, leave `npm run dev` running and execute `PORT=4001 npm run dev --prefix apps/api` in another terminal. Connect authenticated WebSocket clients to ports 4000 and 4001 and subscribe to the same symbols. Compare their prices and timestamps. Run `npm run dev:worker --prefix apps/api` separately only for a standby or when starting processes individually.
 
 Redis must be available at startup. During a Redis outage, workers cannot renew their leases and mode requests return HTTP 503. The dashboard marks quiet feeds as delayed. A restored subscription closes affected sockets with code 1012 so the browser reloads recent history and subscribes again. Pub/Sub has no replay. A committed price can miss publication if the worker exits between the two operations. PostgreSQL retains that price for the next history load.
+
+### Phase 8 — Virtual wallet
+
+Each account starts with $100,000 in simulated USD. Signup creates the account, wallet and opening credit together. Existing accounts receive the same credit during migration. Logging in again never resets the balance.
+
+For an existing installation, run `npx prisma migrate deploy --config prisma7.config.ts` and `npm run db:generate` from `apps/api`, then restart the API.
+
+In Postman, run **Login**, **Wallet Balance**, then **Wallet Transactions**. Amounts are integer cents encoded as JSON strings to preserve precision. A new account returns `"10000000"` and one `OPENING_CREDIT` entry.
 
 ## License
 

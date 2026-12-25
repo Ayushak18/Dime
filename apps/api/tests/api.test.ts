@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocket } from "ws";
@@ -450,4 +451,89 @@ it("reports mode storage failures without pretending a mode was saved", async ()
   } finally {
     write.mockRestore();
   }
+});
+
+const walletPath = api + "/wallet";
+const transactionsPath = walletPath + "/transactions";
+
+it("requires authentication to read wallet data", async () => {
+  const ownerless = jwt.sign({}, process.env.JWT_SECRET!, { expiresIn: 60 });
+  for (const path of [walletPath, transactionsPath]) {
+    await request(app).get(path).set("Cookie", "accessToken=" + ownerless).expect(401);
+    await request(app).get(path).expect(401);
+    await request(app).get(path).set("Cookie", "accessToken=invalid").expect(401);
+  }
+});
+
+it("creates a single opening credit and never funds a wallet on login or read", async () => {
+  const { client, response } = await login();
+  const userId = response.body.data.id;
+  const expected = { status: "ok", data: { currency: "USD", balanceCents: "10000000" } };
+  await client.get(walletPath).expect("Cache-Control", "private, no-store").expect(200, expected);
+  await client.post(auth + "/login").send(credentials).expect(200);
+  await client.get(walletPath).expect(200, expected);
+  const result = await client.get(transactionsPath).expect(200);
+  expect(result.body.data).toEqual([{
+    id: expect.stringMatching(/^\d+$/),
+    type: "OPENING_CREDIT",
+    amountCents: "10000000",
+    createdAt: expect.any(String),
+  }]);
+  const ledger = await prisma.walletTransaction.aggregate({ where: { userId }, _sum: { amountCents: true } });
+  expect(ledger._sum.amountCents).toBe(BigInt(expected.data.balanceCents));
+  await expect(prisma.walletTransaction.create({
+    data: { userId, type: "OPENING_CREDIT", amountCents: 1n },
+  })).rejects.toMatchObject({ code: "P2002" });
+  await expect(prisma.wallet.update({
+    where: { userId }, data: { balanceCents: -1n },
+  })).rejects.toThrow();
+  await client.get(walletPath).expect(200, expected);
+});
+
+it("uses the authenticated owner even if a different userId is supplied", async () => {
+  const { client } = await login();
+  const other = await request(app).post(auth + "/signup")
+    .send({ ...credentials, email: "second@example.test" }).expect(201);
+  const userId = other.body.data.id;
+  await prisma.wallet.update({ where: { userId }, data: { balanceCents: 999n } });
+  const balance = await client.get(walletPath).query({ userId }).expect(200);
+  expect(balance.body.data.balanceCents).toBe("10000000");
+  const history = await client.get(transactionsPath).query({ userId }).expect(200);
+  const entry = await prisma.walletTransaction.findFirstOrThrow({ where: { userId } });
+  expect(history.body.data).toHaveLength(1);
+  expect(history.body.data[0].id).not.toBe(entry.id.toString());
+});
+
+it("rolls back account and wallet creation if the ledger rejects funding", async () => {
+  const { signup } = await import("../src/services/auth.service.ts");
+  await prisma.$executeRaw`ALTER TABLE "WalletTransaction" ADD CONSTRAINT reject_credit CHECK (false)`;
+  try {
+    await expect(signup(credentials.email, credentials.password)).rejects.toThrow();
+    expect(await prisma.user.count()).toBe(0);
+    expect(await prisma.wallet.count()).toBe(0);
+    expect(await prisma.walletTransaction.count()).toBe(0);
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "WalletTransaction" DROP CONSTRAINT reject_credit`;
+  }
+});
+
+it("backfills a pre-existing user once and preserves a changed balance on retry", async () => {
+  // Rehearse the migration in a separate schema inside the disposable container.
+  const sql = readFileSync("prisma/migrations/20261225000000_virtual_wallet/migration.sql", "utf8");
+  const backfill = sql.slice(sql.indexOf("WITH funded"), sql.indexOf("COMMIT;"));
+  const result = await db.exec(["psql", "-U", db.getUsername(), "-d", db.getDatabase(),
+    "-v", "ON_ERROR_STOP=1", "-Atq", "-c", `
+      CREATE SCHEMA wallet_upgrade;
+      SET search_path TO wallet_upgrade;
+      CREATE TABLE "User" ("id" TEXT PRIMARY KEY);
+      INSERT INTO "User" VALUES ('existing');
+      ${sql}
+      SELECT "balanceCents" FROM "Wallet";
+      UPDATE "Wallet" SET "balanceCents" = 1234;
+      ${backfill}
+      SELECT "balanceCents" FROM "Wallet";
+      SELECT "amountCents" FROM "WalletTransaction";
+    `]);
+  expect(result.exitCode, result.output).toBe(0);
+  expect(result.output.trim().split(/\s+/)).toEqual(["10000000", "1234", "10000000"]);
 });

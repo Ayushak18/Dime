@@ -198,6 +198,7 @@ export function Dashboard({
             <PriceChart
               key={current.symbol}
               stock={current}
+              live={status === "Live"}
               demoIndex={demo ? stocks.indexOf(current) : undefined}
             />
           </>

@@ -76,24 +76,23 @@ test("sign in, subscribe and replace the demo with live quotes", async ({
       : { id: "test", email };
     return route.fulfill({ json: { status: "ok", data } });
   });
+  let sendTick: (price: number, time: number) => void;
   await page.routeWebSocket("**/api/v1/ws", (ws) => {
+    sendTick = (price, time) =>
+      ws.send(
+        JSON.stringify({
+          type: "prices",
+          data: [
+            { symbol: "AAPL", price, updatedAt: new Date(time).toISOString() },
+          ],
+        }),
+      );
     ws.onMessage((message) => {
       expect(JSON.parse(String(message))).toEqual({
         type: "subscribe",
         symbols: ["AAPL"],
       });
-      ws.send(
-        JSON.stringify({
-          type: "prices",
-          data: [
-            {
-              symbol: "AAPL",
-              price: 101,
-              updatedAt: new Date(Date.now() + 3000).toISOString(),
-            },
-          ],
-        }),
-      );
+      sendTick(101, Date.now() + 3000);
     });
   });
 
@@ -106,6 +105,42 @@ test("sign in, subscribe and replace the demo with live quotes", async ({
   await expect(page.getByText("Simulator live")).toBeVisible();
   await expect(page.getByRole("article")).toContainText("$101.00");
   await expect(page.getByText("Volume")).toHaveCount(0);
+  const marker = page.locator(".plot .last");
+  const pulse = () =>
+    marker.evaluate((el) => getComputedStyle(el, "::after").animationName);
+  await expect.poll(pulse).toBe("price-pulse");
+  expect(await marker.evaluate((el) => {
+    const dot = getComputedStyle(el, "::before");
+    return [dot.opacity, dot.backgroundColor, dot.animationName];
+  })).toEqual(["1", "rgb(36, 94, 255)", "none"]);
+  const top = () => marker.evaluate((el) => parseFloat(el.style.top));
+  await expect.poll(top).toBeLessThan(11);
+  // Record the first intermediate frame and check the SVG endpoint stays attached.
+  const movement = marker.evaluate(
+    (el) =>
+      new Promise<boolean>((resolve) => {
+        const deadline = performance.now() + 2000;
+        function sample() {
+          const y = parseFloat(el.style.top);
+          if (y > 12 && y < 89) {
+            const line =
+              document.querySelector<SVGPolylineElement>(".trace polyline")!;
+            const tip = line.points.getItem(line.points.numberOfItems - 1);
+            resolve(Math.abs(tip.y / 3 - y) < 0.01);
+          } else if (performance.now() > deadline) resolve(false);
+          else requestAnimationFrame(sample);
+        }
+        sample();
+      }),
+  );
+  sendTick!(99, Date.now() + 6000);
+  expect(await movement).toBe(true);
+  await expect.poll(top).toBeGreaterThan(89);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(pulse).toBe("none");
+  sendTick!(102, Date.now() + 9000);
+  await expect(marker).toHaveText("102.00");
+  expect(await top()).toBeLessThan(11);
   await page.getByLabel("Account", { exact: true }).click();
   const address = page.getByText(email, { exact: true });
   await expect(address).toBeVisible();

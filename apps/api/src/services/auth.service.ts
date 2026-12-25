@@ -27,7 +27,11 @@ export function signAccessToken(userId: string) {
 }
 
 export function verifyAccessToken(token: string) {
-  return jwt.verify(token, JWT_SECRET) as { userId: string; exp?: number };
+  const payload = jwt.verify(token, JWT_SECRET);
+  if (typeof payload === "string" || typeof payload.userId !== "string" || !payload.userId) {
+    throw new Error("INVALID_ACCESS_TOKEN");
+  }
+  return { userId: payload.userId, exp: payload.exp };
 }
 
 export function generateRefreshToken() {
@@ -42,6 +46,8 @@ export function hashRefreshToken(token: string) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+const OPENING_BALANCE_CENTS = 10_000_000n; // $100,000 in simulated USD
+
 export async function signup(email: string, password: string) {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
@@ -49,9 +55,22 @@ export async function signup(email: string, password: string) {
   }
 
   const passwordHash = await hashPassword(password);
-  const user = await prisma.user.create({ data: { email, passwordHash } });
-
-  return { id: user.id, email: user.email };
+  // Prisma commits the account, wallet and opening credit together.
+  return prisma.user.create({
+    data: {
+      email,
+      passwordHash,
+      wallet: {
+        create: {
+          balanceCents: OPENING_BALANCE_CENTS,
+          transactions: {
+            create: { type: "OPENING_CREDIT", amountCents: OPENING_BALANCE_CENTS },
+          },
+        },
+      },
+    },
+    select: { id: true, email: true },
+  });
 }
 
 export async function login(email: string, password: string) {
