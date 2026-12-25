@@ -704,6 +704,53 @@
       ]
     },
     {
+      "name": "Portfolio",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/portfolio",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "portfolio"
+          ]
+        },
+        "description": "Run Login first. Send after buying or selling, then send again after a simulator tick. All money is in cents. Open return uses remaining cost and is null with no positions. Account return uses the original opening credit."
+      },
+      "response": [
+        {
+          "name": "Ten shares bought at $150, now $180",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/portfolio",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "portfolio"
+              ]
+            },
+            "description": "Run Login first. Send after buying or selling, then send again after a simulator tick. All money is in cents. Open return uses remaining cost and is null with no positions. Account return uses the original opening credit."
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "cookie": [],
+          "body": "{\n  \"status\": \"ok\",\n  \"data\": {\n    \"currency\": \"USD\",\n    \"openingBalanceCents\": \"10000000\",\n    \"cashCents\": \"9850000\",\n    \"investedCents\": \"150000\",\n    \"marketValueCents\": \"180000\",\n    \"portfolioValueCents\": \"10030000\",\n    \"realizedPnlCents\": \"0\",\n    \"unrealizedPnlCents\": \"30000\",\n    \"totalPnlCents\": \"30000\",\n    \"openReturnPercent\": \"20.00\",\n    \"accountReturnPercent\": \"0.30\",\n    \"positions\": [\n      {\n        \"symbol\": \"AAPL\",\n        \"quantity\": 10,\n        \"quoteUpdatedAt\": \"2026-12-25T09:00:00.000Z\",\n        \"priceCents\": \"18000\",\n        \"averagePriceCents\": \"15000\",\n        \"costBasisCents\": \"150000\",\n        \"marketValueCents\": \"180000\",\n        \"unrealizedPnlCents\": \"30000\",\n        \"returnPercent\": \"20.00\"\n      }\n    ]\n  }\n}"
+        }
+      ]
+    },
+    {
       "name": "Logout",
       "event": [
         {
