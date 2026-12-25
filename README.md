@@ -12,7 +12,7 @@ Early-stage, actively being built. So far:
 - Redis Pub/Sub distributes confirmed prices to authenticated WebSocket subscribers across API instances
 - [Next.js dashboard](apps/web/README.md) with demo data, sign-in, live simulator history and account watchlists
 
-Signed-in users can place simulated market, limit, stop and stop-limit orders, cancel unfilled shares, view executions and track portfolio P&L. Local Kafka infrastructure is ready for development. Trading events are not published yet.
+Signed-in users can place simulated market, limit, stop and stop-limit orders, cancel unfilled shares, view executions and track portfolio P&L. Trading transactions save events in PostgreSQL. A separate publisher forwards them to Kafka.
 
 ## Tech stack
 
@@ -72,6 +72,8 @@ npm run dev
 ```
 
 API runs on `http://localhost:4000`, web on `http://localhost:3000`.
+
+For the Kafka activity log, run the [publisher and consumer](#phase-103--trading-activity-consumer) in separate terminals.
 
 ## API tests
 
@@ -291,8 +293,8 @@ Setup creates missing topics and checks their partition and replica counts. Each
 
 | Topic | Purpose |
 |---|---|
-| `dime.orders.v1` | Reserved for order events |
-| `dime.trades.v1` | Reserved for execution events |
+| `dime.orders.v1` | Order state snapshots |
+| `dime.trades.v1` | Individual trade executions |
 | `dime.smoke.v1` | Test messages only |
 
 The smoke test publishes one unique event, disconnects the producer and reads the event with a fresh consumer group. Compare the ID, partition and offset on the Published and Received lines. To replay without publishing again, replace `EVENT_ID` below with that ID.
@@ -302,6 +304,64 @@ npm run kafka:smoke --prefix apps/api -- EVENT_ID
 ```
 
 The named `dime_kafka_data` volume preserves records across container recreation. Keep the cluster ID stable. Avoid volume removal commands, which can also erase local PostgreSQL data. The API and simulator still work without Kafka. To run just their dependencies, use `docker compose up -d --wait postgres redis`.
+
+### Phase 10.2 — Transactional outbox
+
+After applying migrations, regenerating Prisma and running Kafka setup, start the publisher from the repository root in a separate terminal.
+
+```bash
+npm run dev:publisher --prefix apps/api
+```
+
+For the compiled version, run `npm run build --prefix apps/api` followed by `npm run start:publisher --prefix apps/api`. The root `npm run dev` keeps the publisher optional. Restart the API and simulator after regenerating Prisma.
+
+Each new order change and fill writes an `OutboxEvent` inside the same PostgreSQL transaction as the business data. A rollback removes both. Replaying an existing request adds no events. Existing history is not backfilled. Redis continues to deliver price ticks.
+
+The [v1 contract](apps/api/src/kafka/trading.events.ts) uses the order ID as the Kafka key. Each JSON message contains `eventId`, `type`, `version`, `occurredAt` (UTC), `orderId` and `payload`. Prices are integer cents.
+
+| Topic | Event | Meaning |
+|---|---|---|
+| `dime.orders.v1` | `OrderPlaced` | Initial state including immediate fills or a waiting stop |
+| `dime.orders.v1` | `OrderTriggered` | Successful stop activation including any immediate fills |
+| `dime.orders.v1` | `OrderFillUpdated` | Remaining quantity and status after a resting order fills partially or fully |
+| `dime.orders.v1` | `OrderCancelled` | Manual cancellation or failed stop activation with its reason |
+| `dime.trades.v1` | `TradeExecuted` | One persisted trade with trade ID, side, quantity and execution price. A match between users produces one trade per side. |
+
+The publisher claims one row for 60 seconds and waits for Kafka acknowledgement before setting `publishedAt`. Failures retry with exponential backoff capped at 60 seconds. A pending row blocks later rows for that order only. Consumers can receive the two topics in different orders. Delivery is **at least once**. A crash after acknowledgement can repeat a message, so consumers must deduplicate by `eventId`.
+
+To check recovery, stop the publisher, place a simulated order and run this query in PostgreSQL. Restart the publisher and check that the same IDs acquire publication timestamps.
+
+```sql
+SELECT "eventId", type, attempts, "publishedAt"
+FROM "OutboxEvent" ORDER BY sequence DESC LIMIT 10;
+```
+
+Published rows remain in PostgreSQL until a cleanup policy is added. Kafka retention applies only to broker records.
+
+### Phase 10.3 — Trading activity consumer
+
+After the database and Kafka setup above, keep the app running. Start each of these commands in its own terminal from the repository root.
+
+```bash
+npm run dev:publisher --prefix apps/api
+npm run dev:consumer --prefix apps/api
+```
+
+The compiled consumer runs with `npm run start:consumer --prefix apps/api` after building the API. The group `dime-trading-activity-v1` subscribes to both trading topics. On first start it reads the oldest retained messages. Restarts resume from the group's committed offsets. If downtime exceeds Kafka retention, older events can be missing from this log. Orders and trades in PostgreSQL remain authoritative.
+
+Place a simulated market order and inspect the latest activity in PostgreSQL. A single fill produces one `OrderPlaced` and one `TradeExecuted`. Either can arrive first.
+
+```sql
+SELECT "eventId", "orderId", type, "receivedAt"
+FROM "TradingActivity" ORDER BY "receivedAt" DESC LIMIT 10;
+
+SELECT topic, partition, "offset", reason
+FROM "RejectedTradingEvent" ORDER BY "receivedAt" DESC LIMIT 10;
+```
+
+The consumer validates the v1 schema, Kafka key and topic. Each valid event inserts one activity row with a unique event ID. Replays hit the same primary key and have no further effect. The consumer never settles a trade or changes a balance.
+
+Malformed records are saved with their original bytes and Kafka position for investigation. Treat this table as sensitive. The consumer commits the next offset only after PostgreSQL accepts the activity or rejection. A database failure leaves the message available for retry. A crash between the write and the offset commit is safe to replay. Neither table has automatic cleanup yet.
 
 ## License
 
