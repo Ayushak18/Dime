@@ -73,7 +73,7 @@ npm run dev
 
 API runs on `http://localhost:4000`, web on `http://localhost:3000`.
 
-For the Kafka activity log, run the [publisher and consumer](#phase-103--trading-activity-consumer) in separate terminals.
+For [live notifications](#phase-104--trade-notifications) and the Kafka activity log, run `npm run dev:events` in a second terminal.
 
 ## API tests
 
@@ -362,6 +362,28 @@ FROM "RejectedTradingEvent" ORDER BY "receivedAt" DESC LIMIT 10;
 The consumer validates the v1 schema, Kafka key and topic. Each valid event inserts one activity row with a unique event ID. Replays hit the same primary key and have no further effect. The consumer never settles a trade or changes a balance.
 
 Malformed records are saved with their original bytes and Kafka position for investigation. Treat this table as sensitive. The consumer commits the next offset only after PostgreSQL accepts the activity or rejection. A database failure leaves the message available for retry. A crash between the write and the offset commit is safe to replay. Neither table has automatic cleanup yet.
+
+### Phase 10.4 — Trade notifications
+
+After the setup above, start the dashboard with `npm run dev`. In a second terminal at the repository root, start the publisher, activity consumer and notifications consumer together.
+
+```bash
+npm run dev:events
+```
+
+If the publisher and activity consumer are already running, add just `npm run dev:notifications --prefix apps/api`. The compiled worker runs with `npm run start:notifications --prefix apps/api` after building the API.
+
+Sign in, open a second tab and place a simulated market order. Both tabs should show a toast and an unread badge. Click the bell to see recent events. Click a blue dot to mark that row as read, or use **Mark all as read**. Close the dashboard, place an order through the API and sign back in to check offline history. Storybook examples are under **Trading → Notifications**.
+
+| Authenticated endpoint | Result |
+|---|---|
+| `GET /api/v1/notifications` | Latest 50 notifications and total unread count |
+| `PATCH /api/v1/notifications/:id/read` | Mark one owned notification as read |
+| `PATCH /api/v1/notifications/all/read` | Mark all owned notifications as read, including older rows |
+
+The independent `dime-notifications-v1` group reads `dime.orders.v1`. Each order snapshot can produce one notification for a fill, partial fill, activated stop, cancellation or failed activation. A stop that fills immediately produces a combined alert. New fill snapshots include quantity and average price in cents. Older snapshots show cumulative quantity. The event ID is the notification primary key, so replays preserve read status.
+
+PostgreSQL stores history before Redis signals connected API instances. Authenticated sockets receive `{"type":"notifications","id":"…"}` on creation or `{"type":"notifications"}` after read changes. The client fetches its own history again on reconnect, focus, opening the bell and once a minute. Missed live signals can delay an update. If the worker falls behind Kafka retention, expired events need a separate backfill. Stored notifications currently have no automatic expiry.
 
 ## License
 
