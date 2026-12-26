@@ -1,5 +1,6 @@
+import { requestLogging, requestError } from "./middleware/request-logging.ts";
 import notificationRouter from "./routes/notification.routes.ts";
-import "dotenv/config";
+import "./lib/env.ts";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -13,11 +14,13 @@ import walletRouter from "./routes/wallet.routes.ts";
 import watchlistRouter from "./routes/watchlist.routes.ts";
 
 const app = express();
+app.use(requestLogging);
 
 app.use(
   cors({
     origin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
     credentials: true,
+    exposedHeaders: ["X-Request-Id"],
   }),
 );
 app.use(express.json());
@@ -31,5 +34,7 @@ app.use("/api/v1", authRouter);
 app.use("/api/v1", simulatorRouter);
 app.use("/api/v1/portfolio", portfolioRouter);
 app.use("/api/v1", orderRouter);
+
+app.use(requestError);
 
 export default app;

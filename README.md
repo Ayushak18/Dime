@@ -108,7 +108,9 @@ The archive targets Linux x64 with Node 22. Extract `dime.tar.gz` and supply run
 
 | Method | Route | Description |
 |---|---|---|
-| GET | `/api/v1/health` | Health check |
+| GET | `/api/v1/health` | API liveness |
+| GET | `/api/v1/health/ready` | PostgreSQL and Redis readiness |
+| GET | `/api/v1/health/services` | Dependencies and background workers |
 | GET | `/api/v1/wallet` | Signed-in user's simulated USD balance in cents |
 | GET | `/api/v1/wallet/transactions` | Latest 50 wallet entries, newest first |
 | POST | `/api/v1/orders` | Submit a simulated buy or sell with an `Idempotency-Key` header and optional `stopPriceCents` and `limitPriceCents` |
@@ -396,6 +398,37 @@ npm run kafka:ops --prefix apps/api -- cleanup
 - **Retries** apply to valid handler writes. After the initial attempt, retries wait 250, 500 and 1,000 ms. Persistent failures go to the PostgreSQL dead-letter queue, keyed by consumer group and event ID. Subsequent records can proceed. Invalid bytes and incompatible schemas remain in `RejectedTradingEvent` for separate investigation.
 - **Replay** uses the ID from `failures` (oldest 50 unresolved rows). Fix the cause first. Replay calls only the affected handler using the original event ID. It never places another order or rewinds Kafka. Both handlers deduplicate by event ID. Verify the resulting row and rerun `failures`. A failed replay stays open.
 - **Cleanup** previews up to 500 rows published over seven days ago. Require activity history, any expected notification and no unresolved failure. Use `npm run kafka:ops --prefix apps/api -- cleanup --apply` to delete one eligible batch. The command rechecks eligibility. It preserves pending rows, consumer history, deduplication keys and the failure queue. No automatic deletion is scheduled.
+
+### Phase 11.1 — Structured logging
+
+The API, simulator, publisher and both consumers write Pino JSON to stdout. Each record includes a UTC timestamp, level, service, process ID and event name (`msg`). The root development command also prefixes each line with a process label. Run a compiled entry point directly for plain JSON. The Next.js dashboard and administrative CLI keep their normal output.
+
+By default, logs include request summaries, worker startup and failures. Enable detailed delivery and simulator logs temporarily with `LOG_LEVEL=debug npm run dev` or set `LOG_LEVEL` in `apps/api/.env` and restart. The test default is `silent`.
+
+1. Run `curl -i http://localhost:4000/api/v1/health`. Match the response's `X-Request-Id` to `requestId` in `http.completed`. The API generates this ID for each request.
+2. For a successful order, use the request log's `orderId` to find `outbox.sent` at debug level. One order can generate multiple event IDs.
+3. Follow each `eventId` through `delivery.completed`, `delivery.retry`, `delivery.quarantined` or `notification.saved`. A saved notification confirms persistence. A subsequent `notification.live.failed` means the browser may need to reload history.
+4. If delivery logs are absent, check worker membership and queued events with `npm run kafka:ops --prefix apps/api -- status`.
+
+HTTP logs record route templates, status and duration in milliseconds. Unknown routes and early parser failures use `unmatched`. Interrupted requests use the synthetic log status 499. Unexpected HTTP errors return generic JSON. Avoid logging raw URLs, request bodies, headers, SQL, exceptions and Kafka payloads. Keep logs private because they contain operational IDs.
+
+### Phase 11.2 — Service health
+
+Run these checks after starting the application. Allow a few seconds for the first simulator tick and Kafka group assignments.
+
+```bash
+curl -i http://localhost:4000/api/v1/health
+curl -i http://localhost:4000/api/v1/health/ready
+curl -i http://localhost:4000/api/v1/health/services
+```
+
+- **Liveness** preserves the lightweight API response used by release packaging. It performs no dependency checks.
+- **Readiness** checks a PostgreSQL query and a Redis read. Kafka downtime can delay delivery while the trading API continues saving orders and outbox events.
+- **Services** includes readiness plus Kafka topic leaders, the simulator, publisher and both consumer groups. Use this for diagnostics. Running only `dev:core` will normally show degraded services.
+
+Readiness and services return HTTP 200 when every required check is up and 503 otherwise. An unknown worker means its monitoring dependency could not report a result. Probes run concurrently, share results for three seconds and have a two-second response deadline. No addresses, exception text or credentials are returned.
+
+The simulator refreshes a Redis marker when the active lease owner publishes quotes. An empty stock table will show the simulator as down. The publisher refreshes a marker after successful outbox polls, including idle polls. Markers expire after 15 seconds. The Kafka check requires leaders for both trading topics. Each consumer group must have stable membership with at least one member. Group membership can take time to reflect an abrupt crash. Check `npm run kafka:ops --prefix apps/api -- status` for actual consumer lag and pending events.
 
 ## License
 

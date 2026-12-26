@@ -1,3 +1,5 @@
+import { simulatorKey, heartbeatSeconds } from "./worker-health.ts";
+import { log, failure } from "../lib/logger.ts";
 import { notificationChannel } from "./notification-bus.ts";
 import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
@@ -26,10 +28,11 @@ export function createProducer(client: Redis) {
     // A long-running database write could outlast the lease.
     await client.eval(`
       if redis.call('GET', KEYS[1]) == ARGV[1] then
+        redis.call('SET', KEYS[2], '1', 'EX', ARGV[4])
         return redis.call('PUBLISH', ARGV[2], ARGV[3])
       end
       return 0
-    `, 1, leaseKey, owner, channel, JSON.stringify(quotes));
+    `, 2, leaseKey, simulatorKey, owner, channel, JSON.stringify(quotes), heartbeatSeconds);
   };
 }
 
@@ -60,12 +63,13 @@ export async function subscribePrices(feed: Feed) {
       if (topic !== channel) return;
       feed.publish(decode(message));
     } catch (error) {
-      console.error("Rejected Redis message:", error);
+      log.warn({ topic, ...failure(error) }, "redis.message.rejected");
     }
   });
   async function subscribe() {
     await subscriber.subscribe(channel, notificationChannel);
     // Browsers reconnect and reload PostgreSQL history after a Pub/Sub gap.
+    log.info("redis.subscriptions.ready");
     feed.reconnectClients();
   }
   try {
@@ -73,7 +77,7 @@ export async function subscribePrices(feed: Feed) {
     await subscribe();
     subscriber.on("ready", () => {
       subscribe().catch(error => {
-        console.error("Redis resubscription failed:", error);
+        log.error(failure(error), "redis.resubscribe.failed");
         subscriber.disconnect(true);
       });
     });

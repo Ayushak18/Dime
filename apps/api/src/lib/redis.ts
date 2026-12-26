@@ -1,4 +1,5 @@
-import "dotenv/config";
+import { log, failure } from "./logger.ts";
+import "./env.ts";
 import { Redis } from "ioredis";
 
 export function createRedis() {
@@ -10,7 +11,7 @@ export function createRedis() {
     commandTimeout: 2500,
     connectTimeout: 3000,
   });
-  client.on("error", error => console.error("Redis connection:", error.message));
+  client.on("error", error => log.error(failure(error), "redis.connection.failed"));
   return client;
 }
 

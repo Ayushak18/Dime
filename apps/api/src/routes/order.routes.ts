@@ -24,6 +24,8 @@ router.post("/orders", async (req, res) => {
   }
   try {
     const { order, replay } = await executeOrder(req.userId!, { key, symbol, side, quantity, limitPriceCents, stopPriceCents });
+    res.locals.orderId = order.id;
+    res.locals.replay = replay;
     return res.status(replay ? 200 : 201).json({ status: "ok", data: order });
   } catch (error) {
     if (!(error instanceof OrderError)) throw error;
@@ -34,6 +36,7 @@ router.post("/orders", async (req, res) => {
 router.delete("/orders/:id", async (req, res) => {
   try {
     const data = await cancelOrder(req.userId!, req.params.id);
+    res.locals.orderId = data.id;
     return res.json({ status: "ok", data });
   } catch (error) {
     if (!(error instanceof OrderError)) throw error;
