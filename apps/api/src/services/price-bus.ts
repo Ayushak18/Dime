@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import { notificationChannel } from "./notification-bus.ts";
 import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
@@ -60,12 +61,13 @@ export async function subscribePrices(feed: Feed) {
       if (topic !== channel) return;
       feed.publish(decode(message));
     } catch (error) {
-      console.error("Rejected Redis message:", error);
+      log.warn({ topic, ...failure(error) }, "redis.message.rejected");
     }
   });
   async function subscribe() {
     await subscriber.subscribe(channel, notificationChannel);
     // Browsers reconnect and reload PostgreSQL history after a Pub/Sub gap.
+    log.info("redis.subscriptions.ready");
     feed.reconnectClients();
   }
   try {
@@ -73,7 +75,7 @@ export async function subscribePrices(feed: Feed) {
     await subscribe();
     subscriber.on("ready", () => {
       subscribe().catch(error => {
-        console.error("Redis resubscription failed:", error);
+        log.error(failure(error), "redis.resubscribe.failed");
         subscriber.disconnect(true);
       });
     });

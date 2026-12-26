@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import type { Redis } from "ioredis";
 
 export const notificationChannel = "dime:notifications";
@@ -6,7 +7,7 @@ export const notificationChannel = "dime:notifications";
 export async function signalNotifications(client: Redis, userId: string, id?: string) {
   try {
     await client.publish(notificationChannel, JSON.stringify({ userId, id }));
-  } catch {
-    console.warn("Live notification unavailable. Clients will catch up from history.");
+  } catch (error) {
+    log.warn({ eventId: id, ...failure(error) }, "notification.live.failed");
   }
 }

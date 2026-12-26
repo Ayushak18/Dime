@@ -1,3 +1,4 @@
+import { log } from "../lib/logger.ts";
 import { deliver, groups } from "./recovery.ts";
 import type { Consumer, KafkaMessage } from "kafkajs";
 import type { PrismaClient } from "../generated/prisma/client.ts";
@@ -40,7 +41,7 @@ export async function consumeRecord(db: PrismaClient, consumer: Pick<Consumer, "
       }],
       skipDuplicates: true,
     });
-    console.warn("Rejected trading event", topic, partition, message.offset, event);
+    log.warn({ topic, partition, offset: message.offset, reason: event }, "delivery.malformed");
   } else {
     await handle(event);
   }

@@ -1,3 +1,4 @@
+import { log } from "../lib/logger.ts";
 import type { Redis } from "ioredis";
 import type { PrismaClient } from "../generated/prisma/client.ts";
 import { signalNotifications } from "../services/notification-bus.ts";
@@ -37,5 +38,8 @@ export async function saveNotification(db: PrismaClient, redis: Redis, event: Tr
     data: [{ id, userId, orderId, kind, message, occurredAt: new Date(event.occurredAt) }],
     skipDuplicates: true,
   });
-  if (saved.count) await signalNotifications(redis, userId, id);
+  if (saved.count) {
+    log.debug({ eventId: id, orderId, kind }, "notification.saved");
+    await signalNotifications(redis, userId, id);
+  }
 }

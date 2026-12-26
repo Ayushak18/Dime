@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Partitioners } from "kafkajs";
 import prisma from "../lib/prisma.ts";
@@ -20,15 +21,16 @@ try {
       if (!connected) {
         await producer.connect();
         connected = true;
-        console.log("Trading event publisher connected to Kafka");
+        log.info("publisher.ready");
       }
       if (!stopping && !await publishNext(prisma, producer)) await sleep(500);
     } catch (error) {
-      console.error("Outbox publisher will retry", error);
+      log.error(failure(error), "publisher.retry");
       connected = false;
       if (!stopping) await sleep(2000);
     }
   }
 } finally {
+  log.info("publisher.stopping");
   await Promise.all([producer.disconnect(), prisma.$disconnect()]);
 }

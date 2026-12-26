@@ -1,3 +1,4 @@
+import { log, failure } from "./lib/logger.ts";
 import { createServer } from "node:http";
 import app from "./app.ts";
 import prisma from "./lib/prisma.ts";
@@ -9,11 +10,25 @@ const port = Number(process.env.PORT ?? 4000);
 const server = createServer(app);
 const feed = attachPriceFeed(server);
 
-await redis.connect();
-const subscriber = await subscribePrices(feed);
-server.listen(port, () => console.log(`API server running on http://localhost:${port}`));
+await redis.connect().catch(error => {
+  log.fatal(failure(error), "redis.startup.failed");
+  redis.disconnect();
+  process.exit(1);
+});
+const subscriber = await subscribePrices(feed).catch(error => {
+  log.fatal(failure(error), "redis.subscribe.failed");
+  redis.disconnect();
+  process.exit(1);
+});
+server.once("error", error => {
+  log.fatal({ port, ...failure(error) }, "api.server.failed");
+  process.exitCode = 1;
+  shutdown();
+});
+server.listen(port, () => log.info({ port }, "api.listening"));
 
 function shutdown() {
+  log.info("api.stopping");
   subscriber.disconnect();
   feed.close();
   server.close(async () => {

@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import { matchQuote } from "./order.service.ts";
 import { redis } from "../lib/redis.ts";
 import prisma from "../lib/prisma.ts";
@@ -43,7 +44,7 @@ export async function tick(client = redis) {
 
   return results.flatMap((result, index) => {
     if (result.status === "rejected") {
-      console.error(`Price update failed for ${stocks[index].symbol}:`, result.reason);
+      log.error({ symbol: stocks[index].symbol, ...failure(result.reason) }, "simulator.price.failed");
       return [];
     }
     const { symbol, priceCents, updatedAt } = result.value;

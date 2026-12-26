@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import type { Producer } from "kafkajs";
 import type { OutboxEvent, PrismaClient } from "../generated/prisma/client.ts";
 
@@ -33,8 +34,10 @@ export async function publishNext(db: PrismaClient, producer: Pick<Producer, "se
     await db.outboxEvent.updateMany({
       where, data: { availableAt: new Date(Date.now() + delay * 1000) },
     });
+    log.warn({ topic, orderId, eventId, attempts, retrySeconds: delay, ...failure(error) }, "outbox.send.failed");
     throw error;
   }
   await db.outboxEvent.updateMany({ where, data: { publishedAt: new Date() } });
+  log.debug({ topic, orderId, eventId, attempts }, "outbox.sent");
   return true;
 }

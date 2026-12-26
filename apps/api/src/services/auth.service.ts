@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/env.ts";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";

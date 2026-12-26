@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import { deliver, groups } from "./recovery.ts";
 import { redis } from "../lib/redis.ts";
 import { saveNotification } from "./notifications.ts";
@@ -16,6 +17,7 @@ const stopped = new Promise<void>(resolve => { stop = resolve; });
 process.once("SIGTERM", stop);
 process.once("SIGINT", stop);
 consumer.on(consumer.events.CRASH, ({ payload }) => {
+  log.error({ restart: payload.restart, ...failure(payload.error) }, "consumer.crashed");
   if (!payload.restart) {
     process.exitCode = 1;
     stop();
@@ -23,7 +25,7 @@ consumer.on(consumer.events.CRASH, ({ payload }) => {
 });
 
 try {
-  if (notifications) void redis.connect().catch(() => console.warn("Live notifications unavailable"));
+  if (notifications) void redis.connect().catch(error => log.warn(failure(error), "notification.live.unavailable"));
   await consumer.connect();
   await consumer.subscribe({ topics: notifications ? [topics.orders] : [topics.orders, topics.trades], fromBeginning: true });
   await consumer.run({
@@ -37,14 +39,19 @@ try {
       } catch (error) {
         // A storage outage must not advance offsets or permanently stop KafkaJS.
         if (error instanceof Error && "retriable" in error) throw error;
-        console.error("Consumer storage unavailable", name, input.topic, input.message.offset);
+        log.error({ topic: input.topic, partition: input.partition, offset: input.message.offset,
+          ...failure(error) }, "consumer.storage.failed");
         throw Object.assign(new Error("Retry uncommitted delivery"), { retriable: true });
       }
     },
   });
-  console.log(name, "consumer ready");
+  log.info({ groupId: notifications ? groups.notifications : groups.activity }, "consumer.ready");
   await stopped;
+} catch (error) {
+  log.fatal(failure(error), "consumer.startup.failed");
+  process.exitCode = 1;
 } finally {
+  log.info("consumer.stopping");
   try {
     await consumer.disconnect();
   } finally {

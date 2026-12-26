@@ -1,3 +1,4 @@
+import { log as logger } from "../src/lib/logger.ts";
 import { deliver, groups, replay } from "../src/kafka/recovery.ts";
 import { cleanOutbox } from "../src/kafka/maintenance.ts";
 import { tradingEventV1 } from "../src/kafka/trading.events.ts";
@@ -189,13 +190,13 @@ it("keeps a rejected stock at its previous price while persisting other updates"
   ] });
   // Reject changes to A only in this disposable test database.
   await prisma.$executeRaw`ALTER TABLE "Stock" ADD CONSTRAINT freeze_a CHECK ("symbol" <> 'A' OR "priceCents" = 10000)`;
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(logger, "error").mockImplementation(() => {});
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
   try {
     await simulator.setMode("crash");
     const quotes = await simulator.tick();
     expect(quotes).toEqual([{ symbol: "B", price: 199, updatedAt: expect.any(Date) }]);
-    expect(log).toHaveBeenCalledWith("Price update failed for A:", expect.anything());
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ symbol: "A" }), "simulator.price.failed");
     const stocks = await prisma.stock.findMany({ orderBy: { symbol: "asc" } });
     expect(stocks.map(stock => stock.priceCents)).toEqual([10000, 19900]);
   } finally {
@@ -356,7 +357,7 @@ it("returns bounded chronological history and rejects unsupported windows", asyn
 it("rolls back a quote when its history write fails", async () => {
   const stock = await prisma.stock.create({ data: { symbol: "X", name: "Example", priceCents: 10000 } });
   await prisma.$executeRaw`ALTER TABLE "StockPrice" ADD CONSTRAINT no_prices CHECK (false)`;
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(logger, "error").mockImplementation(() => {});
   try {
     expect(await simulator.tick()).toEqual([]);
     expect(await prisma.stock.findUnique({ where: { id: stock.id } })).toEqual(stock);

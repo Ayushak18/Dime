@@ -1,3 +1,4 @@
+import { log, failure } from "../lib/logger.ts";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { parse } from "cookie";
@@ -89,8 +90,15 @@ export function attachPriceFeed(server: Server) {
     feed.handleUpgrade(request, socket, head, (ws) => {
       const client: Client = { userId: owner, symbols: new Set(), alive: true, expiresAt };
       clients.set(ws, client);
-      ws.on("close", () => clients.delete(ws));
-      ws.on("error", () => ws.terminate());
+      log.debug({ connections: clients.size }, "ws.connected");
+      ws.on("close", code => {
+        clients.delete(ws);
+        log.debug({ connections: clients.size, code }, "ws.closed");
+      });
+      ws.on("error", error => {
+        log.warn(failure(error), "ws.failed");
+        ws.terminate();
+      });
       ws.on("pong", () => {
         client.alive = true;
       });
