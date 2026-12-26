@@ -14,3 +14,4 @@ dist
 # Private local monitoring state
 /apps/api/.logs/
 /monitoring/.grafana-password
+/monitoring/.alerting/

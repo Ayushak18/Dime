@@ -490,6 +490,25 @@ Pino sends the same redacted JSON to the terminal and to `apps/api/.logs/`. Each
 
 Alloy reads active files through a read-only mount and saves its positions in a Docker volume. Request IDs stay in the JSON to avoid a separate index entry per request. Earlier terminal output cannot be recovered, and rotation while Alloy is offline can leave gaps. Loki stores logs in its own volume with seven-day retention and asynchronous cleanup. Monitor disk space as there is no hard size cap. Grafana listens on loopback. Loki and Alloy have no published ports.
 
+### Phase 11.6 — Discord alerts
+
+Run `npm run monitoring` from the repo root to load the Dime rules. With no webhook they stay paused. To enable delivery, start all five Dime processes, then set `DISCORD_WEBHOOK_URL` in `monitoring/.env` using the format in `monitoring/.env.example`. Create the private file only if it doesn't exist. Run `npm run monitoring` again after changing the URL or rules. This can send alerts to the configured channel.
+
+Keep the webhook private. Git ignores the local file, and the generated provisioning YAML contains only a variable reference. Anyone with Docker admin access can inspect the Grafana container environment. Rotate the webhook in Discord if exposed.
+
+Check [Grafana alert rules](http://127.0.0.1:3001/alerting/list) and allow about a minute for initial routing. The `dime-discord` contact point sends grouped firing and recovery messages. Unchanged firing groups repeat after four hours. Testing the contact point posts a real message.
+
+| Signal | Condition | Sustained for |
+|---|---|---|
+| Process metrics, dependency or worker health, Kafka, lag or backlog collector | Unreachable or unhealthy | 1 minute |
+| HTTP latency | Five-minute p95 above 500 ms | 2 minutes |
+| HTTP errors | More than 5% of requests return 5xx over five minutes | 2 minutes |
+| Consumer lag | Over 100 messages per group and topic | 2 minutes |
+| CPU | Five-minute average above 80% of one core per process | 5 minutes |
+| Failed deliveries | At least one unresolved failure | 5 minutes |
+
+Stopping Dime while monitoring runs can trigger alerts. To pause Dime rules, empty the URL and rerun `npm run monitoring`. This does not revoke the webhook or remove an existing Grafana contact point. Local Grafana cannot report a host shutdown. Run `node --test monitoring/alerts.test.mjs` to check configuration without contacting Discord.
+
 ## License
 
 ISC
