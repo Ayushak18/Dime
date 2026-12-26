@@ -23,7 +23,8 @@
     "dev:consumer": "tsx watch src/kafka/consumer.ts",
     "start:consumer": "node dist/kafka/consumer.js",
     "dev:notifications": "tsx watch src/kafka/consumer.ts --notifications",
-    "start:notifications": "node dist/kafka/consumer.js --notifications"
+    "start:notifications": "node dist/kafka/consumer.js --notifications",
+    "kafka:ops": "tsx src/kafka/ops.ts"
   },
   "keywords": [],
   "author": "",

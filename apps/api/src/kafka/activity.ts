@@ -1,3 +1,4 @@
+import { deliver, groups } from "./recovery.ts";
 import type { Consumer, KafkaMessage } from "kafkajs";
 import type { PrismaClient } from "../generated/prisma/client.ts";
 import { topics } from "./client.ts";
@@ -49,11 +50,13 @@ export async function consumeRecord(db: PrismaClient, consumer: Pick<Consumer, "
 
 export async function consumeActivity(db: PrismaClient, consumer: Pick<Consumer, "commitOffsets">,
   input: RecordInput) {
-  return consumeRecord(db, consumer, input, async event => {
-    // One atomic INSERT ON CONFLICT DO NOTHING, including concurrent replays.
-    await db.tradingActivity.createMany({
-      data: [{ ...event, userId: event.payload.userId, occurredAt: new Date(event.occurredAt) }],
-      skipDuplicates: true,
-    });
+  return consumeRecord(db, consumer, input, event =>
+    deliver(db, groups.activity, event, item => saveActivity(db, item)));
+}
+
+export async function saveActivity(db: PrismaClient, event: TradingEventV1) {
+  await db.tradingActivity.createMany({
+    data: [{ ...event, userId: event.payload.userId, occurredAt: new Date(event.occurredAt) }],
+    skipDuplicates: true,
   });
 }

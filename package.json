@@ -3,10 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently \"npm run dev --prefix apps/api\" \"npm run dev:worker --prefix apps/api\" \"npm run dev --prefix apps/web\"",
+    "dev": "concurrently -n api,simulator,web,publisher,activity,notifications -c cyan,yellow,green,magenta,blue,white \"npm run dev --prefix apps/api\" \"npm run dev:worker --prefix apps/api\" \"npm run dev --prefix apps/web\" \"npm run dev:publisher --prefix apps/api\" \"npm run dev:consumer --prefix apps/api\" \"npm run dev:notifications --prefix apps/api\"",
     "test": "npm test --prefix apps/api",
     "test:coverage": "npm run test:coverage --prefix apps/api",
-    "dev:events": "concurrently -n publisher,activity,notifications \"npm run dev:publisher --prefix apps/api\" \"npm run dev:consumer --prefix apps/api\" \"npm run dev:notifications --prefix apps/api\""
+    "dev:events": "concurrently -n publisher,activity,notifications \"npm run dev:publisher --prefix apps/api\" \"npm run dev:consumer --prefix apps/api\" \"npm run dev:notifications --prefix apps/api\"",
+    "dev:core": "concurrently -n api,simulator,web -c cyan,yellow,green \"npm run dev --prefix apps/api\" \"npm run dev:worker --prefix apps/api\" \"npm run dev --prefix apps/web\""
   },
   "license": "ISC",
   "devDependencies": {

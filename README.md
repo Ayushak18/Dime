@@ -65,7 +65,7 @@ npm run db:seed
 cd ../..
 ```
 
-**5. Start the API, simulator worker and dashboard**
+**5. Start all six application processes**
 ```bash
 # from the repo root
 npm run dev
@@ -73,7 +73,7 @@ npm run dev
 
 API runs on `http://localhost:4000`, web on `http://localhost:3000`.
 
-For [live notifications](#phase-104--trade-notifications) and the Kafka activity log, run `npm run dev:events` in a second terminal.
+The default command includes the simulator, publisher, activity consumer and notification consumer. Each process has a labelled log stream. For debugging, run `npm run dev:core` for just the API, simulator and web app, or `npm run dev:events` for the three Kafka workers. Avoid starting duplicate workers alongside the full command. Restart any older development session to pick up the new scripts.
 
 ## API tests
 
@@ -307,13 +307,13 @@ The named `dime_kafka_data` volume preserves records across container recreation
 
 ### Phase 10.2 — Transactional outbox
 
-After applying migrations, regenerating Prisma and running Kafka setup, start the publisher from the repository root in a separate terminal.
+The full development command includes the publisher. To run it individually after database and Kafka setup, use the following command.
 
 ```bash
 npm run dev:publisher --prefix apps/api
 ```
 
-For the compiled version, run `npm run build --prefix apps/api` followed by `npm run start:publisher --prefix apps/api`. The root `npm run dev` keeps the publisher optional. Restart the API and simulator after regenerating Prisma.
+For the compiled version, run `npm run build --prefix apps/api` followed by `npm run start:publisher --prefix apps/api`. Restart the API and simulator after regenerating Prisma.
 
 Each new order change and fill writes an `OutboxEvent` inside the same PostgreSQL transaction as the business data. A rollback removes both. Replaying an existing request adds no events. Existing history is not backfilled. Redis continues to deliver price ticks.
 
@@ -336,11 +336,11 @@ SELECT "eventId", type, attempts, "publishedAt"
 FROM "OutboxEvent" ORDER BY sequence DESC LIMIT 10;
 ```
 
-Published rows remain in PostgreSQL until a cleanup policy is added. Kafka retention applies only to broker records.
+Published rows remain in PostgreSQL until manual cleanup. Kafka retention applies only to broker records.
 
 ### Phase 10.3 — Trading activity consumer
 
-After the database and Kafka setup above, keep the app running. Start each of these commands in its own terminal from the repository root.
+For isolated debugging with `npm run dev:core`, start these two processes in separate terminals. Both are included in the full development command.
 
 ```bash
 npm run dev:publisher --prefix apps/api
@@ -361,15 +361,11 @@ FROM "RejectedTradingEvent" ORDER BY "receivedAt" DESC LIMIT 10;
 
 The consumer validates the v1 schema, Kafka key and topic. Each valid event inserts one activity row with a unique event ID. Replays hit the same primary key and have no further effect. The consumer never settles a trade or changes a balance.
 
-Malformed records are saved with their original bytes and Kafka position for investigation. Treat this table as sensitive. The consumer commits the next offset only after PostgreSQL accepts the activity or rejection. A database failure leaves the message available for retry. A crash between the write and the offset commit is safe to replay. Neither table has automatic cleanup yet.
+Malformed records are saved with their original bytes and Kafka position for investigation. Treat this table as sensitive. The consumer commits the next offset only after processing succeeds or PostgreSQL records a rejection or failed delivery. If recovery storage is unavailable the offset remains uncommitted. A crash between the write and the offset commit is safe to replay. Neither table has automatic cleanup yet.
 
 ### Phase 10.4 — Trade notifications
 
-After the setup above, start the dashboard with `npm run dev`. In a second terminal at the repository root, start the publisher, activity consumer and notifications consumer together.
-
-```bash
-npm run dev:events
-```
+The root `npm run dev` includes all three Kafka workers. To start only the workers, use `npm run dev:events`.
 
 If the publisher and activity consumer are already running, add just `npm run dev:notifications --prefix apps/api`. The compiled worker runs with `npm run start:notifications --prefix apps/api` after building the API.
 
@@ -384,6 +380,22 @@ Sign in, open a second tab and place a simulated market order. Both tabs should 
 The independent `dime-notifications-v1` group reads `dime.orders.v1`. Each order snapshot can produce one notification for a fill, partial fill, activated stop, cancellation or failed activation. A stop that fills immediately produces a combined alert. New fill snapshots include quantity and average price in cents. Older snapshots show cumulative quantity. The event ID is the notification primary key, so replays preserve read status.
 
 PostgreSQL stores history before Redis signals connected API instances. Authenticated sockets receive `{"type":"notifications","id":"…"}` on creation or `{"type":"notifications"}` after read changes. The client fetches its own history again on reconnect, focus, opening the bell and once a minute. Missed live signals can delay an update. If the worker falls behind Kafka retention, expired events need a separate backfill. Stored notifications currently have no automatic expiry.
+
+### Phase 10.5 — Event recovery
+
+Run the following from the repository root after migrating PostgreSQL and regenerating Prisma. Use the CLI only with a trusted database connection. The failed delivery table contains account and order data.
+
+```bash
+npm run kafka:ops --prefix apps/api -- status
+npm run kafka:ops --prefix apps/api -- failures
+npm run kafka:ops --prefix apps/api -- replay FAILURE_UUID
+npm run kafka:ops --prefix apps/api -- cleanup
+```
+
+- **Status** reports unpublished events, unresolved failures, malformed records and a snapshot of each consumer group's members and partition lag. Zero members means the group is offline even if lag is zero. Uninitialized groups count retained offsets from the low watermark. Expired offsets indicate a retention gap that needs investigation.
+- **Retries** apply to valid handler writes. After the initial attempt, retries wait 250, 500 and 1,000 ms. Persistent failures go to the PostgreSQL dead-letter queue, keyed by consumer group and event ID. Subsequent records can proceed. Invalid bytes and incompatible schemas remain in `RejectedTradingEvent` for separate investigation.
+- **Replay** uses the ID from `failures` (oldest 50 unresolved rows). Fix the cause first. Replay calls only the affected handler using the original event ID. It never places another order or rewinds Kafka. Both handlers deduplicate by event ID. Verify the resulting row and rerun `failures`. A failed replay stays open.
+- **Cleanup** previews up to 500 rows published over seven days ago. Require activity history, any expected notification and no unresolved failure. Use `npm run kafka:ops --prefix apps/api -- cleanup --apply` to delete one eligible batch. The command rechecks eligibility. It preserves pending rows, consumer history, deduplication keys and the failure queue. No automatic deletion is scheduled.
 
 ## License
 

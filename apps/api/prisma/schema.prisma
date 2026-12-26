@@ -213,3 +213,18 @@ model Notification {
   @@index([userId, createdAt, id])
   @@index([userId, readAt])
 }
+
+// One independent recovery record per consumer and logical event.
+model FailedDelivery {
+  id         String    @id @default(uuid()) @db.Uuid
+  groupId    String
+  eventId    String    @db.Uuid
+  event      Json
+  reason     String
+  attempts   Int
+  failedAt   DateTime  @default(now())
+  resolvedAt DateTime?
+
+  @@unique([groupId, eventId])
+  @@index([resolvedAt, failedAt])
+}
