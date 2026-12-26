@@ -430,6 +430,66 @@ Readiness and services return HTTP 200 when every required check is up and 503 o
 
 The simulator refreshes a Redis marker when the active lease owner publishes quotes. An empty stock table will show the simulator as down. The publisher refreshes a marker after successful outbox polls, including idle polls. Markers expire after 15 seconds. The Kafka check requires leaders for both trading topics. Each consumer group must have stable membership with at least one member. Group membership can take time to reflect an abrupt crash. Check `npm run kafka:ops --prefix apps/api -- status` for actual consumer lag and pending events.
 
+### Phase 11.3 — Prometheus metrics
+
+Start Dime with `npm run dev` after the normal setup. On Docker Desktop, start the optional monitoring container from the repository root.
+
+```bash
+docker compose up -d prometheus
+```
+
+Open [Prometheus targets](http://127.0.0.1:9090/targets) and allow at least one 10-second scrape. Each Node process exposes a separate loopback-only `GET /metrics` endpoint. The application port stays separate. This configuration relies on Docker Desktop reaching the host via `host.docker.internal`. Native Linux Docker may require a different networking setup. The Prometheus UI binds to localhost and uses a named volume with seven-day and 512 MB retention settings.
+
+| Process | Metrics port | Signals |
+|---|---:|---|
+| API | 9400 | HTTP response status and latency, WebSocket connections and queued messages, dependency health, backlog and consumer lag |
+| Simulator | 9401 | Scheduled runs, skipped intervals and individual quote write outcomes |
+| Publisher | 9402 | Kafka send acknowledgements and failures |
+| Activity | 9403 | Processing attempts and distinct order snapshots by status |
+| Notifications | 9404 | Processing attempts, retries, quarantines and malformed records |
+
+All five processes expose default Node.js metrics. Use `METRICS_PORT=0` to disable a listener or set a different port for a second instance and add the target to `monitoring/prometheus.yml`. The first listener keeps its port if a second process attempts to reuse it. A metrics bind error logs a warning and leaves the business process running.
+
+Try these queries individually in the [Prometheus query editor](http://127.0.0.1:9090/query).
+
+```promql
+up{job="dime"}
+sum by (route) (rate(dime_http_requests_total[5m]))
+sum(rate(dime_http_requests_total{status=~"5.."}[5m]))
+histogram_quantile(0.95, sum by (le, route) (rate(dime_http_request_duration_seconds_bucket[5m])))
+dime_websocket_connections
+dime_dependency_up
+dime_event_backlog
+dime_collector_up
+sum by (group, topic) (dime_kafka_consumer_lag)
+```
+
+Rates need multiple scrapes and traffic. A P95 value is an estimate from histogram buckets in seconds. The HTTP labels use route templates, never account or order IDs. WebSocket counters measure sends queued by the server. Order snapshots reflect activity ingestion time, and one order can have several snapshots. The API reads shared backlog and partition offsets during scrapes. When scaling to multiple APIs, deduplicate those shared series before summing. If a collector fails, its `dime_collector_up` becomes zero and its stale measurements are omitted.
+
+### Phases 11.4 and 11.5 — Grafana dashboards and searchable logs
+
+After the normal Docker Desktop setup, run these commands from the repository root. The first command starts Prometheus, Grafana, Loki and Alloy. It also creates a private log directory. Restart any already-running Dime processes once so they detect it.
+
+```bash
+npm run monitoring
+npm run dev
+```
+
+Open [Dime in Grafana](http://127.0.0.1:3001/d/dime-overview) as `admin`. Get the initial password locally with `cat monitoring/.grafana-password`. Keep this ignored file private. Grafana stores the account in its Docker volume, so replacing the file won't reset an existing account.
+
+The dashboard refreshes every ten seconds. It shows the five processes, dependency health, Kafka lag, HTTP traffic, simulator writes and resource use. Allow two scrapes for rate charts. The service, level and text filters apply to logs only.
+
+To trace a request, run `curl -i http://localhost:4000/api/v1/health`. Copy the response's `X-Request-Id` into the dashboard search box and press Enter. In Grafana Explore, select Loki and try either query separately.
+
+```logql
+{app="dime", service="api"} | json | requestId="REPLACE_WITH_ID"
+{app="dime", level=~"warn|error|fatal"}
+```
+
+Pino sends the same redacted JSON to the terminal and to `apps/api/.logs/`. Each service has one active file and up to three archives, rotating daily or at 10 MB. Run one writer per service. Set `LOG_FILES=off` before starting Dime to use terminal output only. Stopping Docker alone leaves file logging enabled.
+
+Alloy reads active files through a read-only mount and saves its positions in a Docker volume. Request IDs stay in the JSON to avoid a separate index entry per request. Earlier terminal output cannot be recovered, and rotation while Alloy is offline can leave gaps. Loki stores logs in its own volume with seven-day retention and asynchronous cleanup. Monitor disk space as there is no hard size cap. Grafana listens on loopback. Loki and Alloy have no published ports.
+
 ## License
 
 ISC
