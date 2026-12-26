@@ -1,3 +1,4 @@
+import { quotes } from "../metrics/registry.ts";
 import { log, failure } from "../lib/logger.ts";
 import { matchQuote } from "./order.service.ts";
 import { redis } from "../lib/redis.ts";
@@ -43,6 +44,7 @@ export async function tick(client = redis) {
   );
 
   return results.flatMap((result, index) => {
+    quotes.inc({ result: result.status });
     if (result.status === "rejected") {
       log.error({ symbol: stocks[index].symbol, ...failure(result.reason) }, "simulator.price.failed");
       return [];

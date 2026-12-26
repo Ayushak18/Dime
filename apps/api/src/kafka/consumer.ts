@@ -1,3 +1,5 @@
+import { consumerMetrics } from "../metrics/registry.ts";
+import { startMetrics } from "../metrics/server.ts";
 import { log, failure } from "../lib/logger.ts";
 import { deliver, groups } from "./recovery.ts";
 import { redis } from "../lib/redis.ts";
@@ -12,6 +14,7 @@ const consumer = createKafka(name).consumer({
   groupId: notifications ? groups.notifications : groups.activity,
   allowAutoTopicCreation: false,
 });
+const metrics = startMetrics(consumerMetrics, notifications ? 9404 : 9403);
 let stop!: () => void;
 const stopped = new Promise<void>(resolve => { stop = resolve; });
 process.once("SIGTERM", stop);
@@ -51,6 +54,7 @@ try {
   log.fatal(failure(error), "consumer.startup.failed");
   process.exitCode = 1;
 } finally {
+  metrics?.close();
   log.info("consumer.stopping");
   try {
     await consumer.disconnect();

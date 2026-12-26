@@ -1,4 +1,7 @@
 import "./env.ts";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createStream } from "rotating-file-stream";
 import { basename } from "node:path";
 import { pino, type DestinationStream } from "pino";
 
@@ -34,5 +37,27 @@ export function createLogger(service: string, level: string, destination?: Desti
   }, destination);
 }
 
-export const log = createLogger(serviceName(),
-  process.env.LOG_LEVEL ?? (process.env.NODE_ENV === "test" ? "silent" : "info"));
+export function fileOutput(directory: string, service: string) {
+  const file = createStream(service + ".jsonl", {
+    path: directory, mode: 0o600, size: "10M", interval: "1d", maxFiles: 3,
+  });
+  // A full disk must not interrupt trading or suppress terminal output.
+  const warn = () => process.stderr.write("Dime log file unavailable. Check local log storage.\n");
+  file.on("error", warn);
+  file.on("warning", warn);
+  return file;
+}
+
+function output(service: string) {
+  const directory = fileURLToPath(new URL("../../.logs/", import.meta.url));
+  if (service === "dime" || process.env.NODE_ENV === "test" ||
+    process.env.LOG_FILES === "off" || !existsSync(directory)) return;
+  const file = fileOutput(directory, service);
+  // Pino redacts and serializes once before the two destinations diverge.
+  return pino.multistream([{ level: "trace", stream: process.stdout },
+    { level: "trace", stream: file }]);
+}
+
+const service = serviceName();
+export const log = createLogger(service,
+  process.env.LOG_LEVEL ?? (process.env.NODE_ENV === "test" ? "silent" : "info"), output(service));

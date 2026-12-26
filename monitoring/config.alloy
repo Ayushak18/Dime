@@ -1,0 +1,37 @@
+local.file_match "dime" {
+  path_targets = [
+    // Rotated archives start with a date. Only tail active service files.
+    { "__path__" = "/var/log/dime/[a-z]*.jsonl", "app" = "dime" },
+  ]
+  sync_period = "5s"
+}
+
+loki.source.file "dime" {
+  targets    = local.file_match.dime.targets
+  forward_to = [loki.process.dime.receiver]
+}
+
+loki.process "dime" {
+  stage.json {
+    expressions = { service = "service", level = "level", time = "time" }
+    drop_malformed = true
+  }
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+    action_on_failure = "skip"
+  }
+  stage.labels {
+    values = { service = "", level = "" }
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

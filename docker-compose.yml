@@ -1,4 +1,56 @@
 services:
+  loki:
+    image: grafana/loki:3.6.5
+    profiles: [monitoring]
+    command: ["-config.file=/etc/loki/dime.yml"]
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/dime.yml:ro
+      - dime_loki_data:/loki
+
+  alloy:
+    image: grafana/alloy:v1.13.2
+    profiles: [monitoring]
+    depends_on: [loki]
+    command: ["run", "--disable-reporting", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      - ./apps/api/.logs:/var/log/dime:ro
+      - dime_alloy_data:/var/lib/alloy/data
+
+  grafana:
+    image: grafana/grafana:12.3.3
+    profiles: [monitoring]
+    depends_on: [prometheus, loki]
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/dime/dashboards/overview.json
+    secrets: [grafana_password]
+    volumes:
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/etc/dime/dashboards:ro
+      - dime_grafana_data:/var/lib/grafana
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:9090:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - dime_prometheus_data:/prometheus
+
   kafka:
     image: apache/kafka:4.4.0
     restart: unless-stopped
@@ -60,6 +112,14 @@ services:
     volumes:
       - dime_postgres_data:/var/lib/postgresql/data
 
+secrets:
+  grafana_password:
+    file: ./monitoring/.grafana-password
+
 volumes:
+  dime_grafana_data:
+  dime_alloy_data:
+  dime_loki_data:
+  dime_prometheus_data:
   dime_kafka_data:
   dime_postgres_data:

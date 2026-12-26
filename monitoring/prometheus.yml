@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+
+scrape_configs:
+  - job_name: dime
+    static_configs:
+      - targets: ["host.docker.internal:9400"]
+        labels: { service: api }
+      - targets: ["host.docker.internal:9401"]
+        labels: { service: simulator }
+      - targets: ["host.docker.internal:9402"]
+        labels: { service: publisher }
+      - targets: ["host.docker.internal:9403"]
+        labels: { service: activity }
+      - targets: ["host.docker.internal:9404"]
+        labels: { service: notifications }

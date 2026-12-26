@@ -1,3 +1,4 @@
+import { requests, latency } from "../metrics/registry.ts";
 import { randomUUID } from "node:crypto";
 import type { RequestHandler, ErrorRequestHandler } from "express";
 import { failure, log } from "../lib/logger.ts";
@@ -12,10 +13,16 @@ export const requestLogging: RequestHandler = (req, res, next) => {
     const status = completed ? res.statusCode : 499;
     const level = status >= 500 ? "error" : status >= 400 ? "warn" : "info";
     const path = req.route?.path;
+    const route = typeof path === "string" ? (req.baseUrl + path).replace(/\/$/, "") : "unmatched";
+    const method = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"].includes(req.method)
+      ? req.method : "OTHER";
+    const duration = performance.now() - start;
+    requests.inc({ method, route, status: String(status) });
+    latency.observe({ method, route }, duration / 1000);
     log[level]({
       requestId, method: req.method, status,
-      route: typeof path === "string" ? (req.baseUrl + path).replace(/\/$/, "") : "unmatched",
-      durationMs: Math.round((performance.now() - start) * 100) / 100,
+      route,
+      durationMs: Math.round(duration * 100) / 100,
       orderId: res.locals.orderId, replay: res.locals.replay,
       ...res.locals.failure,
     }, completed ? "http.completed" : "http.aborted");

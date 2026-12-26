@@ -1,3 +1,6 @@
+import { apiMetrics } from "./metrics/registry.ts";
+import { startMetrics } from "./metrics/server.ts";
+import { refreshDependencies } from "./metrics/dependencies.ts";
 import { log, failure } from "./lib/logger.ts";
 import { createServer } from "node:http";
 import app from "./app.ts";
@@ -25,11 +28,13 @@ server.once("error", error => {
   process.exitCode = 1;
   shutdown();
 });
+const metrics = startMetrics(apiMetrics, 9400, refreshDependencies);
 server.listen(port, () => log.info({ port }, "api.listening"));
 
 function shutdown() {
   log.info("api.stopping");
   subscriber.disconnect();
+  metrics?.close();
   feed.close();
   server.close(async () => {
     redis.disconnect();
