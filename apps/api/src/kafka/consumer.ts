@@ -1,3 +1,4 @@
+import { deliver, groups } from "./recovery.ts";
 import { redis } from "../lib/redis.ts";
 import { saveNotification } from "./notifications.ts";
 import prisma from "../lib/prisma.ts";
@@ -7,7 +8,7 @@ import { createKafka, topics } from "./client.ts";
 const notifications = process.argv.includes("--notifications");
 const name = notifications ? "dime-notifications" : "dime-activity";
 const consumer = createKafka(name).consumer({
-  groupId: notifications ? "dime-notifications-v1" : "dime-trading-activity-v1",
+  groupId: notifications ? groups.notifications : groups.activity,
   allowAutoTopicCreation: false,
 });
 let stop!: () => void;
@@ -27,9 +28,19 @@ try {
   await consumer.subscribe({ topics: notifications ? [topics.orders] : [topics.orders, topics.trades], fromBeginning: true });
   await consumer.run({
     autoCommit: false,
-    eachMessage: input => notifications
-      ? consumeRecord(prisma, consumer, input, event => saveNotification(prisma, redis, event))
-      : consumeActivity(prisma, consumer, input),
+    async eachMessage(input) {
+      try {
+        if (notifications) {
+          await consumeRecord(prisma, consumer, input, event =>
+            deliver(prisma, groups.notifications, event, item => saveNotification(prisma, redis, item)));
+        } else await consumeActivity(prisma, consumer, input);
+      } catch (error) {
+        // A storage outage must not advance offsets or permanently stop KafkaJS.
+        if (error instanceof Error && "retriable" in error) throw error;
+        console.error("Consumer storage unavailable", name, input.topic, input.message.offset);
+        throw Object.assign(new Error("Retry uncommitted delivery"), { retriable: true });
+      }
+    },
   });
   console.log(name, "consumer ready");
   await stopped;
