@@ -1,8 +1,30 @@
 import { expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
-import { createLogger, log } from "../../src/lib/logger.ts";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createLogger, fileOutput, log } from "../../src/lib/logger.ts";
 import { requestError, requestLogging } from "../../src/middleware/request-logging.ts";
+
+it("writes searchable redacted JSON to the service log", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dime-logs-"));
+  try {
+    const file = fileOutput(dir, "api");
+    const finished = once(file, "finish");
+    createLogger("api", "info", file).info({
+      requestId: "example", body: { password: "canary" }, token: "canary",
+    }, "http.completed");
+    file.end();
+    await finished;
+    const line = readFileSync(join(dir, "api.jsonl"), "utf8");
+    expect(line).not.toContain("canary");
+    expect(JSON.parse(line)).toMatchObject({ service: "api", requestId: "example", level: "info" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it("emits JSON with service and level while suppressing secrets and raw errors", () => {
   const output: string[] = [];
