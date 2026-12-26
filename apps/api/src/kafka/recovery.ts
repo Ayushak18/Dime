@@ -1,3 +1,4 @@
+import { deliveries } from "../metrics/registry.ts";
 import { log, failure } from "../lib/logger.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { PrismaClient } from "../generated/prisma/client.ts";
@@ -29,10 +30,12 @@ export async function deliver(db: PrismaClient, groupId: Group, event: TradingEv
   for (let attempt = 1; ; attempt++) {
     try {
       await handle(event);
+      deliveries.inc({ result: "completed" });
       log.debug({ groupId, eventId, orderId: event.orderId, attempt }, "delivery.completed");
       return;
     } catch (error) {
       if (attempt < 4) {
+        deliveries.inc({ result: "retry" });
         const delayMs = 250 * 2 ** (attempt - 1);
         log.warn({ groupId, eventId, attempt, delayMs, ...failure(error) }, "delivery.retry");
         await wait(delayMs);
@@ -42,6 +45,7 @@ export async function deliver(db: PrismaClient, groupId: Group, event: TradingEv
         data: [{ groupId, eventId, event, attempts: attempt, reason: reason(error) }],
         skipDuplicates: true,
       });
+      deliveries.inc({ result: "quarantined" });
       log.error({ groupId, eventId, orderId: event.orderId, attempt, ...failure(error) }, "delivery.quarantined");
       return;
     }

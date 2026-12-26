@@ -1,3 +1,4 @@
+import { deliveries, orderEvents } from "../metrics/registry.ts";
 import { log } from "../lib/logger.ts";
 import { deliver, groups } from "./recovery.ts";
 import type { Consumer, KafkaMessage } from "kafkajs";
@@ -41,6 +42,7 @@ export async function consumeRecord(db: PrismaClient, consumer: Pick<Consumer, "
       }],
       skipDuplicates: true,
     });
+    deliveries.inc({ result: "malformed" });
     log.warn({ topic, partition, offset: message.offset, reason: event }, "delivery.malformed");
   } else {
     await handle(event);
@@ -56,8 +58,10 @@ export async function consumeActivity(db: PrismaClient, consumer: Pick<Consumer,
 }
 
 export async function saveActivity(db: PrismaClient, event: TradingEventV1) {
-  await db.tradingActivity.createMany({
+  const inserted = await db.tradingActivity.createMany({
     data: [{ ...event, userId: event.payload.userId, occurredAt: new Date(event.occurredAt) }],
     skipDuplicates: true,
   });
+  if (inserted.count && event.type !== "TradeExecuted")
+    orderEvents.inc({ status: event.payload.status });
 }

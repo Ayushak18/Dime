@@ -1,3 +1,4 @@
+import { sockets, frames } from "../metrics/registry.ts";
 import { log, failure } from "../lib/logger.ts";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
@@ -11,13 +12,14 @@ type Client = { userId: string; symbols: Set<string>; alive: boolean; expiresAt:
 const MAX_SYMBOLS = 100;
 const MAX_BUFFER_BYTES = 256 * 1024;
 
-function send(socket: WebSocket, message: object) {
+function send(socket: WebSocket, message: { type: string; [key: string]: unknown }) {
   if (socket.readyState !== WebSocket.OPEN) return;
   if (socket.bufferedAmount > MAX_BUFFER_BYTES) {
     socket.terminate();
     return;
   }
   socket.send(JSON.stringify(message));
+  frames.inc({ type: message.type });
 }
 
 function updateSubscriptions(socket: WebSocket, client: Client, text: string) {
@@ -90,9 +92,10 @@ export function attachPriceFeed(server: Server) {
     feed.handleUpgrade(request, socket, head, (ws) => {
       const client: Client = { userId: owner, symbols: new Set(), alive: true, expiresAt };
       clients.set(ws, client);
+      sockets.inc();
       log.debug({ connections: clients.size }, "ws.connected");
       ws.on("close", code => {
-        clients.delete(ws);
+        if (clients.delete(ws)) sockets.dec();
         log.debug({ connections: clients.size, code }, "ws.closed");
       });
       ws.on("error", error => {

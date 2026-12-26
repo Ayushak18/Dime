@@ -1,3 +1,5 @@
+import { publisherMetrics } from "../metrics/registry.ts";
+import { startMetrics } from "../metrics/server.ts";
 import { redis } from "../lib/redis.ts";
 import { publisherHeartbeat } from "../services/worker-health.ts";
 import { log, failure } from "../lib/logger.ts";
@@ -11,6 +13,7 @@ const producer = createKafka("dime-outbox").producer({
   createPartitioner: Partitioners.DefaultPartitioner,
   allowAutoTopicCreation: false,
 });
+const metrics = startMetrics(publisherMetrics, 9402);
 let stopping = false;
 function stop() { stopping = true; }
 process.once("SIGINT", stop);
@@ -39,6 +42,7 @@ try {
   }
 } finally {
   log.info("publisher.stopping");
+  metrics?.close();
   redis.disconnect();
   await Promise.all([producer.disconnect(), prisma.$disconnect()]);
 }
