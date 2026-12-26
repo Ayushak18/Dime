@@ -71,6 +71,12 @@ it("reports health", async () => {
   await request(app).get(api + "/health").expect(200, { status: "ok" });
 });
 
+it("checks live PostgreSQL and Redis without requiring Kafka for readiness", async () => {
+  await request(app).get(api + "/health/ready").expect(200, {
+    status: "ok", checks: { postgres: "up", redis: "up" },
+  });
+});
+
 it("lists stocks in dollars and handles an empty market", async () => {
   await request(app).get(api + "/stocks").expect(200, { status: "ok", data: [] });
   await prisma.stock.create({ data: { name: "Example", symbol: "EX", priceCents: 1234 } });

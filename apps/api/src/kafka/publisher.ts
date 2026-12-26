@@ -1,3 +1,5 @@
+import { redis } from "../lib/redis.ts";
+import { publisherHeartbeat } from "../services/worker-health.ts";
 import { log, failure } from "../lib/logger.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Partitioners } from "kafkajs";
@@ -15,6 +17,8 @@ process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
 try {
+  const heartbeat = publisherHeartbeat(redis);
+  void redis.connect().catch(error => log.warn(failure(error), "publisher.heartbeat.unavailable"));
   let connected = false;
   while (!stopping) {
     try {
@@ -23,7 +27,10 @@ try {
         connected = true;
         log.info("publisher.ready");
       }
-      if (!stopping && !await publishNext(prisma, producer)) await sleep(500);
+      if (stopping) break;
+      const sent = await publishNext(prisma, producer);
+      heartbeat();
+      if (!sent) await sleep(500);
     } catch (error) {
       log.error(failure(error), "publisher.retry");
       connected = false;
@@ -32,5 +39,6 @@ try {
   }
 } finally {
   log.info("publisher.stopping");
+  redis.disconnect();
   await Promise.all([producer.disconnect(), prisma.$disconnect()]);
 }

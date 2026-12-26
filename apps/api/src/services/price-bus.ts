@@ -1,3 +1,4 @@
+import { simulatorKey, heartbeatSeconds } from "./worker-health.ts";
 import { log, failure } from "../lib/logger.ts";
 import { notificationChannel } from "./notification-bus.ts";
 import { randomUUID } from "node:crypto";
@@ -27,10 +28,11 @@ export function createProducer(client: Redis) {
     // A long-running database write could outlast the lease.
     await client.eval(`
       if redis.call('GET', KEYS[1]) == ARGV[1] then
+        redis.call('SET', KEYS[2], '1', 'EX', ARGV[4])
         return redis.call('PUBLISH', ARGV[2], ARGV[3])
       end
       return 0
-    `, 1, leaseKey, owner, channel, JSON.stringify(quotes));
+    `, 2, leaseKey, simulatorKey, owner, channel, JSON.stringify(quotes), heartbeatSeconds);
   };
 }
 
