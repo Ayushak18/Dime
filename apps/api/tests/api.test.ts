@@ -1,4 +1,7 @@
-import { consumeActivity } from "../src/kafka/activity.ts";
+import { deliver, groups, replay } from "../src/kafka/recovery.ts";
+import { cleanOutbox } from "../src/kafka/maintenance.ts";
+import { tradingEventV1 } from "../src/kafka/trading.events.ts";
+import { consumeActivity, saveActivity } from "../src/kafka/activity.ts";
 import { publishNext } from "../src/kafka/outbox.ts";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
@@ -49,6 +52,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+  await prisma.failedDelivery.deleteMany();
   await prisma.tradingActivity.deleteMany();
   await prisma.rejectedTradingEvent.deleteMany();
   await prisma.outboxEvent.deleteMany();
@@ -1076,15 +1080,17 @@ it("stores each order and trade once across concurrent duplicates and an offset 
   expect(await prisma.trade.count()).toBe(1);
 });
 
-it("leaves Kafka unacknowledged when the activity insert fails", async () => {
+it("leaves Kafka unacknowledged if neither activity nor the dead letter can be saved", async () => {
   const [order] = await activityMessages();
   const commitOffsets = vi.fn();
+  await prisma.$executeRaw`ALTER TABLE "FailedDelivery" ADD CONSTRAINT fail_queue CHECK (false)`;
   await prisma.$executeRaw`ALTER TABLE "TradingActivity" ADD CONSTRAINT fail_activity CHECK (false)`;
   try {
     await expect(consumeActivity(prisma, { commitOffsets }, order)).rejects.toThrow();
     expect(commitOffsets).not.toHaveBeenCalled();
     expect(await prisma.rejectedTradingEvent.count()).toBe(0);
   } finally {
+    await prisma.$executeRaw`ALTER TABLE "FailedDelivery" DROP CONSTRAINT fail_queue`;
     await prisma.$executeRaw`ALTER TABLE "TradingActivity" DROP CONSTRAINT fail_activity`;
   }
   await consumeActivity(prisma, { commitOffsets }, order);
@@ -1208,4 +1214,80 @@ it("fans notifications and read changes to the owner's tabs across servers only"
     subscribers.forEach(sub => sub.disconnect());
     servers.forEach(server => server.close());
   }
+});
+
+it("backs off transient failures and isolates retries by consumer group", async () => {
+  const [order] = await activityMessages();
+  const event = tradingEventV1.parse(JSON.parse(order.message.value.toString()));
+  const wait = vi.fn().mockResolvedValue(undefined);
+  const broken = vi.fn().mockRejectedValue(new Error("sensitive detail"));
+  await deliver(prisma, groups.notifications, event, broken, wait);
+  expect(wait.mock.calls.flat()).toEqual([250, 500, 1000]);
+  expect(broken).toHaveBeenCalledTimes(4);
+  await deliver(prisma, groups.notifications, event, broken, wait);
+  expect(broken).toHaveBeenCalledTimes(4);
+  const transient = vi.fn().mockRejectedValueOnce(new Error("retry")).mockResolvedValue(undefined);
+  await deliver(prisma, groups.activity, event, transient, wait);
+  expect(transient).toHaveBeenCalledTimes(2);
+  const failure = await prisma.failedDelivery.findFirstOrThrow();
+  expect(failure).toMatchObject({ attempts: 4, reason: "Error", resolvedAt: null });
+  const { saveNotification } = await import("../src/kafka/notifications.ts");
+  const handlers = { [groups.activity]: broken, [groups.notifications]: (item: typeof event) =>
+    saveNotification(prisma, redis, item) };
+  await Promise.all([replay(prisma, failure.id, handlers), replay(prisma, failure.id, handlers)]);
+  expect(await prisma.notification.count()).toBe(1);
+  expect(await prisma.trade.count()).toBe(1);
+  expect(broken).toHaveBeenCalledTimes(4);
+});
+
+it("parks a failing event before committing, processes the next and replays only the failed write", async () => {
+  const [order, trade] = await activityMessages();
+  const commitOffsets = vi.fn(async () => {
+    expect(await prisma.failedDelivery.count()).toBe(1);
+  });
+  await prisma.$executeRaw`ALTER TABLE "TradingActivity" ADD CONSTRAINT fail_one CHECK ("type" <> 'OrderPlaced')`;
+  const handlers = {
+    [groups.activity]: saveActivity.bind(null, prisma),
+    [groups.notifications]: vi.fn(),
+  };
+  try {
+    await consumeActivity(prisma, { commitOffsets }, order);
+    await consumeActivity(prisma, { commitOffsets }, trade);
+    expect(commitOffsets).toHaveBeenCalledTimes(2);
+    const failure = await prisma.failedDelivery.findFirstOrThrow();
+    await expect(replay(prisma, failure.id, handlers)).rejects.toThrow();
+    expect(await prisma.failedDelivery.findFirst()).toMatchObject({ attempts: 5, resolvedAt: null });
+  } finally {
+    await prisma.$executeRaw`ALTER TABLE "TradingActivity" DROP CONSTRAINT fail_one`;
+  }
+  const failure = await prisma.failedDelivery.findFirstOrThrow();
+  expect(await replay(prisma, failure.id, handlers)).toBe("Resolved");
+  expect(await replay(prisma, failure.id, handlers)).toBe("Already resolved");
+  expect(await prisma.tradingActivity.count()).toBe(2);
+  expect(handlers[groups.notifications]).not.toHaveBeenCalled();
+  expect(await prisma.trade.count()).toBe(1);
+});
+
+it("previews cleanup and protects unpublished, recent, missing and failed deliveries", async () => {
+  const [order, trade] = await activityMessages();
+  const consumer = { commitOffsets: vi.fn() };
+  await consumeActivity(prisma, consumer, trade);
+  expect(await cleanOutbox(prisma, true)).toBe(0);
+  await prisma.outboxEvent.updateMany({ data: { publishedAt: new Date(0) } });
+  expect(await cleanOutbox(prisma)).toBe(1);
+  expect(await prisma.outboxEvent.count()).toBe(2);
+  await consumeActivity(prisma, consumer, order);
+  expect(await cleanOutbox(prisma)).toBe(1);
+  await deliverNotifications();
+  expect(await cleanOutbox(prisma)).toBe(2);
+  const event = tradingEventV1.parse(JSON.parse(order.message.value.toString()));
+  await prisma.failedDelivery.create({ data: { groupId: groups.notifications,
+    eventId: event.eventId, event, reason: "pending", attempts: 4 } });
+  await prisma.outboxEvent.updateMany({ where: { type: "TradeExecuted" }, data: { publishedAt: null } });
+  expect(await cleanOutbox(prisma, true)).toBe(0);
+  await prisma.failedDelivery.updateMany({ data: { resolvedAt: new Date() } });
+  expect(await cleanOutbox(prisma, true)).toBe(1);
+  expect(await prisma.outboxEvent.findFirst()).toMatchObject({ publishedAt: null });
+  expect(await prisma.tradingActivity.count()).toBe(2);
+  expect(await prisma.notification.count()).toBe(1);
 });
