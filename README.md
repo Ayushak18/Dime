@@ -509,6 +509,14 @@ Check [Grafana alert rules](http://127.0.0.1:3001/alerting/list) and allow about
 
 Stopping Dime while monitoring runs can trigger alerts. To pause Dime rules, empty the URL and rerun `npm run monitoring`. This does not revoke the webhook or remove an existing Grafana contact point. Local Grafana cannot report a host shutdown. Run `node --test monitoring/alerts.test.mjs` to check configuration without contacting Discord.
 
+### Phase 11.7 — k6 performance tests
+
+See the [isolated benchmark guide](apps/api/performance/README.md) and [local results](apps/api/performance/REPORT.md). Both profiles exercise sudden connection bursts and can fail the reliability threshold.
+
+## Cloud staging
+
+Follow the [isolated HTTPS deployment guide](deploy/README.md) before public access. Further load testing is planned for cloud staging.
+
 ## License
 
 ISC

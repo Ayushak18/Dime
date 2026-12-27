@@ -10,7 +10,7 @@ async function main() {
   for (const stock of stocks) {
     await prisma.stock.upsert({
       where: { symbol: stock.symbol },
-      update: stock,
+      update: process.env.NODE_ENV === "production" ? {} : stock,
       create: stock,
     });
   }
