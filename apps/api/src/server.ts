@@ -9,6 +9,17 @@ import { redis } from "./lib/redis.ts";
 import { subscribePrices } from "./services/price-bus.ts";
 import { attachPriceFeed } from "./ws/price-feed.ts";
 
+if (process.env.NODE_ENV === "production") {
+  const origin = new URL(process.env.WEB_ORIGIN ?? "");
+  if (origin.protocol !== "https:" || origin.origin !== process.env.WEB_ORIGIN) {
+    throw new Error("WEB_ORIGIN must be an HTTPS origin without a trailing slash");
+  }
+  if ((process.env.JWT_SECRET?.trim().length ?? 0) < 32 ||
+      process.env.JWT_SECRET === "replace-with-a-long-random-value") {
+    throw new Error("Set a private JWT_SECRET of at least 32 characters");
+  }
+}
+
 const port = Number(process.env.PORT ?? 4000);
 const server = createServer(app);
 const feed = attachPriceFeed(server);

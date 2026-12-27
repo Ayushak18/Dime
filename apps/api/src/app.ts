@@ -14,7 +14,16 @@ import walletRouter from "./routes/wallet.routes.ts";
 import watchlistRouter from "./routes/watchlist.routes.ts";
 
 const app = express();
+app.disable("x-powered-by");
 app.use(requestLogging);
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  if (process.env.NODE_ENV === "production" && !["GET", "HEAD", "OPTIONS"].includes(req.method)
+      && (!req.headers.origin || req.headers.origin !== process.env.WEB_ORIGIN)) {
+    return res.status(403).json({ status: "error", message: "Invalid request origin" });
+  }
+  next();
+});
 
 app.use(
   cors({
