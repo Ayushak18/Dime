@@ -2,7 +2,10 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { appendQuotes, type Stock } from "./prices";
 
 export const api =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
+  process.env.NEXT_PUBLIC_API_URL ??
+  (process.env.NODE_ENV === "production"
+    ? "/api/v1"
+    : "http://localhost:4000/api/v1");
 export type Account = { id: string; email: string };
 export type Connection =
   "Connecting" | "Live" | "Reconnecting" | "Delayed" | "Offline" | "Feed error";
@@ -78,7 +81,9 @@ export function useMarket(
         if (!data.length) return reconnect("Feed error");
         // Re-fetch on reconnect to recover ticks missed during the disconnect.
         setStocks(data);
-        const socket = new WebSocket(api.replace(/^http/, "ws") + "/ws");
+        const endpoint = new URL(api + "/ws", window.location.origin);
+        endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
+        const socket = new WebSocket(endpoint);
         ws = socket;
         socket.onopen = () => {
           if (stopped) return;
