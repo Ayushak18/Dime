@@ -15,7 +15,11 @@ router.get("/simulator/mode", async (_req, res) => {
 });
 
 router.post("/simulator/mode", requireAuth, async (req, res) => {
-  const { mode } = req.body;
+  // Market mode affects every account. Keep the control local to development.
+  if (process.env.NODE_ENV === "production") {
+    return res.status(403).json({ status: "error", message: "Simulator controls disabled" });
+  }
+  const { mode } = req.body ?? {};
 
   if (!VALID_MODES.includes(mode)) {
     return res.status(400).json({

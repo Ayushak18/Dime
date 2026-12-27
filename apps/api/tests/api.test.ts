@@ -65,6 +65,22 @@ beforeEach(async () => {
 const api = "/api/v1";
 const auth = api + "/auth";
 const modeUrl = api + "/simulator/mode";
+
+it("rejects cross-origin writes and keeps production simulator controls private", async () => {
+  const { client } = await login();
+  try {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("WEB_ORIGIN", "https://dime.example");
+    await client.post(auth + "/logout").expect(403);
+    await client.post(auth + "/logout").set("Origin", "https://other.example").expect(403);
+    await client.post(modeUrl).set("Origin", "https://dime.example").send({ mode: "crash" }).expect(403);
+    expect(await simulator.getMode()).toBe("normal");
+    await client.post(auth + "/logout").set("Origin", "https://dime.example").expect(200);
+  } finally {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("WEB_ORIGIN", "http://localhost:3000");
+  }
+});
 const credentials = { email: "user@example.test", password: "test-password" };
 
 it("reports health", async () => {

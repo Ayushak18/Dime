@@ -15,3 +15,5 @@ dist
 /apps/api/.logs/
 /monitoring/.grafana-password
 /monitoring/.alerting/
+
+/deploy/tls/
