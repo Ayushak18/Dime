@@ -1,0 +1,8 @@
+[Unit]
+After=docker.service
+[Service]
+ExecStart=/bin/bash /opt/dime-bench/collect.sh
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
