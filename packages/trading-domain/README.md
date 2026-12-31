@@ -1,9 +1,8 @@
-# Dime trading domain · Phases 12.2–12.3
+# Dime trading domain · Phases 12.2–12.4
 
-Pure TypeScript rules for the experimental V2 branch. No database, broker,
+TypeScript rules and in-memory state for the experimental V2 branch. No database, broker,
 wall clock, ID generator or mutable global state. The existing API still
-executes V1. This package returns plans and calculations, never committed
-orders. Installation uses a local file dependency on the Phase 12.1 package.
+executes V1. Batch commits only update process memory. Installation uses a local file dependency on the Phase 12.1 package.
 
 ## Verify from the repository root (Node 22.17)
 
@@ -97,3 +96,24 @@ Discard the batch on invariant errors or failed persistence.
 This store is process-local. The engine must serialize batches, allocate
 unique order IDs and priorities, check quote freshness, and deduplicate
 terminal retries. Credit IDs are retained for the store's lifetime.
+
+## Order books (Phase 12.4)
+
+Use one `OrderBooks` instance for the engine. It owns its account store.
+Start a batch with `books.begin()`, credit accounts as above, then use
+`batch.place(order, quoteCents)` and `batch.cancel(userId, orderId)`.
+The book allocates bigint priority sequences and supplies crossing makers.
+Each symbol has descending bids, ascending asks and a separate waiting list.
+Equal prices follow arrival order. Partial makers keep their priority.
+Market orders use the simulator for any residual after eligible makers.
+
+For each ID from `batch.triggered(symbol, quoteCents)`, call
+`batch.trigger(id, quoteCents)` in order. Activation receives fresh priority.
+The caller handles gap cancellations and later tick liquidity. Snapshots
+include internal account identifiers and waiting stops. Keep them private.
+
+Commit publishes account and book changes together in memory. Discard
+on invariant failure. The caller supplies unique IDs and validated quotes
+and handles terminal retries. Each batch copies touched symbol arrays on
+first write. Insertion and cancellation can shift a full side of the book.
+Measure with representative depth before making throughput claims.
