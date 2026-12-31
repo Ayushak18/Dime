@@ -1,0 +1,38 @@
+name: dime-bench
+services:
+  reader:
+    image: nginx:stable-alpine
+    networks: [stage]
+    ports: ["127.0.0.1:18081:8080"]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+  node:
+    image: prom/node-exporter:v1.9.1
+    network_mode: host
+    restart: unless-stopped
+    volumes: ["./metrics:/metrics:ro", "/proc:/host/proc:ro"]
+    command:
+      - --web.listen-address=127.0.0.1:19100
+      - --path.procfs=/host/proc
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.textfile
+      - --collector.textfile.directory=/metrics
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    network_mode: host
+    restart: unless-stopped
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro", "data:/prometheus"]
+    command:
+      - --web.listen-address=127.0.0.1:19090
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --storage.tsdb.retention.size=512MB
+networks:
+  stage:
+    external: true
+    name: dime-stage_default
+volumes:
+  data:
