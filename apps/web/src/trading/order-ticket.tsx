@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Info, X } from "lucide-react";
-import { Unauthorized } from "../markets/use-market";
+import { v2, Unauthorized } from "../markets/use-market";
 import { dollars, Rejected, request, type Order, type Ticket } from "./account";
 
 const kinds = ["Market", "Limit", "Stop", "Stop Limit"] as const;
@@ -325,7 +325,9 @@ export function OrderTicket({
         )}
         <button className="primary" disabled={busy || (!unknown && !!problem)}>
           {busy
-            ? "Submitting…"
+            ? v2
+              ? "Pending confirmation…"
+              : "Submitting…"
             : unknown
               ? "Retry same order"
               : review

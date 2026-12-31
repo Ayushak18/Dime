@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, ArrowDownLeft } from "lucide-react";
-import { Unauthorized } from "../markets/use-market";
+import { Unauthorized, v2 } from "../markets/use-market";
 import {
   dollars,
   percent,
@@ -207,15 +207,28 @@ export function Activity({
     }
   }
   const [orders, setOrders] = useState<Order[]>();
+  const [pages, setPages] = useState<string[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const cursor = pages.at(-1);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
-    request<Order[]>(account, "/orders")
-      .then((rows) => {
-        if (!Array.isArray(rows)) throw new Error();
+    const path =
+      "/orders?limit=50" +
+      (cursor ? "&before=" + encodeURIComponent(cursor) : "");
+    const page = v2
+      ? request<{ items: Order[]; next: string | null }>(account, path)
+      : request<Order[]>(account, "/orders").then((items) => ({
+          items,
+          next: null,
+        }));
+    page
+      .then(({ items, next }) => {
+        if (!Array.isArray(items)) throw new Error();
         if (active) {
-          setOrders(rows);
+          setOrders(items);
+          setNext(next);
           setError(false);
         }
       })
@@ -228,7 +241,13 @@ export function Activity({
     return () => {
       active = false;
     };
-  }, [account, expire, attempt, change, revision]);
+  }, [account, expire, attempt, change, revision, cursor]);
+  function navigate(stack: string[]) {
+    setError(false);
+    setOrders(undefined);
+    setNext(null);
+    setPages(stack);
+  }
   return (
     <>
       {message && (
@@ -240,7 +259,9 @@ export function Activity({
       <section className="trade-box">
         <h2>Order history</h2>
         <p className="trade-meta">
-          Executions from your latest 50 paper orders
+          {v2
+            ? `Order history · Page ${pages.length + 1}`
+            : "Executions from your latest 50 paper orders"}
         </p>
         {orders
           ?.filter((o) => o.status === "CANCELLED")
@@ -273,7 +294,9 @@ export function Activity({
           <p>Loading orders…</p>
         ) : !orders.some((o) => o.trades.length) ? (
           <p className="trade-empty">
-            Your first filled order will appear here.
+            {cursor
+              ? "No fills on this page."
+              : "Your first filled order will appear here."}
           </p>
         ) : (
           <div className="trade-list">
@@ -328,6 +351,25 @@ export function Activity({
               )),
             )}
           </div>
+        )}
+        {v2 && (pages.length > 0 || next) && (
+          <nav className="history-nav" aria-label="Order history pages">
+            {pages.length > 1 && (
+              <button onClick={() => navigate([])}>Latest</button>
+            )}
+            <button
+              disabled={!pages.length}
+              onClick={() => navigate(pages.slice(0, -1))}
+            >
+              Newer
+            </button>
+            <button
+              disabled={!next}
+              onClick={() => next && navigate([...pages, next])}
+            >
+              Older
+            </button>
+          </nav>
         )}
       </section>
     </>

@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, currentUser, Unauthorized } from "../markets/use-market";
+import {
+  tradingApi,
+  v2,
+  currentUser,
+  Unauthorized,
+} from "../markets/use-market";
 import { latest, type Stock } from "../markets/prices";
 
 export type PendingOrder = {
@@ -58,46 +63,115 @@ export type Ticket = {
 };
 export class Rejected extends Error {}
 
+// Strict Mode and focus refreshes can request the first portfolio together.
+const openingWallets = new Map<string, Promise<unknown>>();
+
 export async function request<T>(
   account: string,
   path: string,
   ticket?: Ticket | "DELETE" | "PATCH",
 ): Promise<T> {
-  const send = () =>
-    fetch(api + path, {
-      credentials: "include",
-      cache: "no-store",
-      signal: AbortSignal.timeout(10000),
-      ...(typeof ticket === "string"
-        ? { method: ticket }
-        : ticket && {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Idempotency-Key": ticket.key,
-            },
-            body: JSON.stringify({
-              symbol: ticket.symbol,
-              side: ticket.side,
-              quantity: ticket.quantity,
-              limitPriceCents: ticket.limitPriceCents,
-              stopPriceCents: ticket.stopPriceCents,
-            }),
-          }),
-    });
-  let response = await send();
-  if (response.status === 401) {
-    if ((await currentUser())?.id !== account) throw new Unauthorized();
-    response = await send();
+  async function call(url: string, options: RequestInit = {}) {
+    const send = () =>
+      fetch(tradingApi + url, {
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+        ...options,
+      });
+    let response = await send();
+    if (response.status === 401) {
+      if ((await currentUser())?.id !== account) throw new Unauthorized();
+      response = await send();
+    }
+    if (response.status === 401) throw new Unauthorized();
+    if (v2 && response.status === 429)
+      throw new Rejected(
+        "Too many requests. Wait a second before trying again.",
+      );
+    return response;
   }
-  if (response.status === 401) throw new Unauthorized();
-  const result = await response.json();
-  if (!response.ok) {
-    if ([400, 404, 409].includes(response.status))
-      throw new Rejected(result.message);
-    throw new Error("Request failed");
+  async function result(response: Response) {
+    const json = await response.json();
+    if (!response.ok) {
+      if ([400, 404, 409].includes(response.status))
+        throw new Rejected(json.message);
+      throw new Error("Request failed");
+    }
+    return json;
   }
-  return result.data;
+  async function confirm(response: Response) {
+    const receipt = await result(response);
+    if (response.status !== 202 || !receipt.commandId)
+      throw new Error("Missing receipt");
+    for (let i = 0; i < 24; i++) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(1000, 100 + i * 100)),
+      );
+      const lookup = await call(
+        "/commands/" + encodeURIComponent(receipt.commandId),
+      );
+      if (lookup.status === 404) continue;
+      const decision = await result(lookup);
+      if (decision.status === "REJECTED")
+        throw new Rejected(
+          String(decision.reason).replaceAll("_", " ").toLowerCase(),
+        );
+      if (decision.status === "ACCEPTED") return decision;
+    }
+    throw new Error("Confirmation delayed");
+  }
+  const options: RequestInit = {};
+  if (typeof ticket === "string") {
+    options.method = ticket;
+    if (v2 && ticket === "DELETE")
+      options.headers = {
+        "Idempotency-Key": "cancel:" + path.split("/").at(-1),
+      };
+  } else if (ticket) {
+    const { key, side, symbol, quantity, limitPriceCents, stopPriceCents } =
+      ticket;
+    const kind = stopPriceCents
+      ? limitPriceCents
+        ? "STOP_LIMIT"
+        : "STOP"
+      : limitPriceCents
+        ? "LIMIT"
+        : "MARKET";
+    options.method = "POST";
+    options.headers = {
+      "Content-Type": "application/json",
+      "Idempotency-Key": key,
+    };
+    options.body = JSON.stringify(
+      v2
+        ? {
+            side,
+            symbol,
+            quantity,
+            terms: { kind, limitPriceCents, stopPriceCents },
+          }
+        : { side, symbol, quantity, limitPriceCents, stopPriceCents },
+    );
+  }
+  let response = await call(path, options);
+  if (v2 && path === "/portfolio" && response.status === 204) {
+    let pending = openingWallets.get(account);
+    if (!pending) {
+      pending = call("/sandbox", { method: "POST" })
+        .then(confirm)
+        .finally(() => openingWallets.delete(account));
+      openingWallets.set(account, pending);
+    }
+    await pending;
+    response = await call(path);
+  }
+  if (v2 && (options.method === "POST" || options.method === "DELETE")) {
+    const decision = await confirm(response);
+    if (!decision.orderId) throw new Error("Missing order");
+    response = await call("/orders/" + encodeURIComponent(decision.orderId));
+  }
+  return (await result(response)).data;
 }
 
 export function usePortfolio(account: string, expire: () => void) {

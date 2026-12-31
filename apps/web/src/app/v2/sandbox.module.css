@@ -1,0 +1,114 @@
+.page {
+  max-width: 1120px;
+  margin: auto;
+  padding: 28px 5%;
+  font-variant-numeric: tabular-nums;
+}
+.page header,
+.row,
+.tabs {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.page header {
+  color: var(--blue);
+  font-weight: 600;
+  margin-bottom: 32px;
+}
+.page h1 {
+  font-size: 32px;
+  letter-spacing: -1px;
+  font-weight: 700;
+}
+.page h2 {
+  font-size: 19px;
+  font-weight: 650;
+  margin-bottom: 16px;
+}
+.page p,
+.page label {
+  font-size: 14px;
+  color: var(--muted);
+}
+.page [role="status"] {
+  min-height: 38px;
+  padding-top: 8px;
+  color: var(--blue);
+}
+.grid,
+.columns {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(3, 1fr);
+}
+.columns {
+  grid-template-columns: 2fr 3fr;
+}
+.page section {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 22px;
+  border-radius: 16px;
+  margin-bottom: 16px;
+}
+.page strong {
+  display: block;
+  font-size: 24px;
+  margin-top: 6px;
+}
+.page form {
+  display: grid;
+  gap: 14px;
+}
+.page select,
+.page input {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-top: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
+.page button {
+  padding: 10px 16px;
+  border-radius: 9px;
+  background: var(--blue);
+  color: white;
+  font-weight: 600;
+}
+.tabs button {
+  flex: 1;
+}
+.tabs button:last-child {
+  background: #b72b47;
+}
+.tabs button[aria-pressed="false"],
+.tabs button[aria-pressed="false"]:last-child,
+.row button {
+  color: var(--ink);
+  background: var(--paper);
+}
+.page button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.row {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .grid,
+  .columns {
+    display: block;
+  }
+  .page section {
+    padding: 16px;
+  }
+  .page strong {
+    font-size: 20px;
+  }
+}

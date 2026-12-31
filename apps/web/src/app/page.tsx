@@ -10,6 +10,7 @@ import {
   auth,
   currentUser,
   useMarket,
+  v2,
   type Account,
 } from "../markets/use-market";
 
@@ -41,6 +42,7 @@ function LiveDashboard({
             </summary>
             <div>
               <span>{user.email}</span>
+              {v2 && <small>V2 · Paper trading</small>}
               {error && <p role="alert">Logout failed. Please retry.</p>}
               <button
                 onClick={async () => {
