@@ -1,4 +1,4 @@
-# Dime trading domain · Phase 12.2
+# Dime trading domain · Phases 12.2–12.3
 
 Pure TypeScript rules for the experimental V2 branch. No database, broker,
 wall clock, ID generator or mutable global state. The existing API still
@@ -67,3 +67,33 @@ const result = settle(account.balanceCents, undefined, order.side, fill.quantity
   overflow are invariant errors. Abort the plan rather than committing a
   partial result. Quote freshness, idempotency, account state, sequence
   allocation, atomic commit and recovery belong to the engine.
+
+## In-memory accounts (Phase 12.3)
+
+One engine owns an `AccountStore`. Use validated command payloads. A batch
+sees its own changes, while store reads see only committed balances. Cash
+is shared across symbols. Share reservations apply to one symbol only.
+Active orders are the source of reservation amounts.
+
+```ts
+const store = new AccountStore();
+const batch = store.begin();
+batch.credit({ userId: "u", creditId: "opening-u", amountCents: "1000" });
+batch.place({
+  userId: "u", orderId: "bid", symbol: "AAPL", side: "BUY", quantity: 8,
+  terms: { kind: "LIMIT", limitPriceCents: 100 },
+}, 110, 1n);
+batch.read("u", "AAPL")?.availableCents; // 200n
+batch.commit(); // In production, only after the ledger confirms the decision.
+```
+
+Pass the full set of eligible external maker references from the book to
+`place` and `trigger`. Own orders are included automatically for self-cross
+checks. An empty maker list assumes no external liquidity beyond the simulator.
+A failed command leaves earlier staged changes intact. On an unaffordable
+stop gap the caller must cancel the waiting order in the same batch.
+Discard the batch on invariant errors or failed persistence.
+
+This store is process-local. The engine must serialize batches, allocate
+unique order IDs and priorities, check quote freshness, and deduplicate
+terminal retries. Credit IDs are retained for the store's lifetime.

@@ -10,3 +10,4 @@ export {
   type Position,
   type Side,
 } from "./model.js";
+export { AccountStore } from "./accounts.js";
