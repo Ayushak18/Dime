@@ -1,0 +1,69 @@
+# Dime trading domain · Phase 12.2
+
+Pure TypeScript rules for the experimental V2 branch. No database, broker,
+wall clock, ID generator or mutable global state. The existing API still
+executes V1. This package returns plans and calculations, never committed
+orders. Installation uses a local file dependency on the Phase 12.1 package.
+
+## Verify from the repository root (Node 22.17)
+
+```sh
+npm ci --prefix packages/event-contracts
+npm test --prefix packages/event-contracts
+npm ci --prefix packages/trading-domain
+npm test --prefix packages/trading-domain
+npm run test:parity --prefix packages/trading-domain
+```
+
+Rebuild contracts when their types change. Only the optional parity test
+loads the V1 matcher, using Node's experimental TypeScript stripping. It
+compares 1,000 seeded books, including rejected self-crosses. It does not
+test the PostgreSQL transaction or Kafka delivery.
+
+## Calling the domain
+
+Parse the command with @dime/event-contracts and deduplicate it before
+calling planOrder. The engine supplies a consistent snapshot. Its active
+array must contain every active order of the submitting account across
+symbols and every resting order for the traded symbol, each exactly once.
+Use unique order IDs and book sequences. Only pass validated active orders.
+A missing reservation in that snapshot can overstate buying power.
+
+```js
+import { planOrder, settle } from "@dime/trading-domain";
+
+const order = {
+  orderId: "o1", userId: "u1", symbol: "AAPL", side: "BUY",
+  quantity: 3, terms: { kind: "MARKET" },
+};
+const account = { userId: "u1", balanceCents: 100000n, holdings: new Map() };
+const plan = planOrder(order, {
+  account, active: [], quotes: new Map([["AAPL", 20000]]),
+});
+const fill = plan.fills[0];
+const result = settle(account.balanceCents, undefined, order.side, fill.quantity, fill.priceCents);
+// result.balanceCents === 40000n. The input account still contains 100000n.
+```
+
+## Integration rules
+
+- Match opposite limits by price, then bigint sequence. A null makerOrderId
+  denotes simulated market liquidity. V1 limit orders can match existing
+  users immediately. A remaining limit rests until a later match or tick.
+- A plan's reserved amount covers the unfilled remainder. The account's
+  balance is total settled cash, including amounts currently reserved.
+  Never debit cash a second time when releasing a reservation.
+- For a quote, apply triggeredOrders in sequence. Call planTrigger against
+  the updated snapshot for each. Replace its old reservation and assign a
+  new priority sequence on activation. An unaffordable gap needs a trigger
+  cancellation. After triggers, use quoteFills on the updated book.
+- For an owned live cancellation, planCancellation gives the remaining
+  quantity and release. The caller handles terminal replays separately.
+- settle computes one account leg, including half-up remaining basis.
+  Null means remove the closed position. Validate capacity first. Apply all
+  legs to tentative state in fill order and include both sides for a real
+  counterparty. Only publish the result after durable commit.
+- TradingError.reason is a domain rejection. Invalid snapshots and numeric
+  overflow are invariant errors. Abort the plan rather than committing a
+  partial result. Quote freshness, idempotency, account state, sequence
+  allocation, atomic commit and recovery belong to the engine.
