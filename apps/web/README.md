@@ -1,6 +1,6 @@
 # Dime dashboard
 
-Run `npm run dev` from the repository root to start the web app and API. Open http://localhost:3000. Guests can explore fixed demo data without the API by running `npm run dev` from this directory.
+Run `npm run dev` from the repository root to start the dashboard with V2. Use the root command `npm run dev:v1` for V1. Open http://localhost:3000. Guests can explore fixed demo data without the API by running `npm run dev` from this directory.
 
 Sign in to load up to 1,200 stored simulator ticks per symbol and subscribe to live updates. The 5m, 15m and 1H chart windows end at the latest observed tick. Reloading restores the available history. Longer ranges and volume use demo data only. Signed-in watchlists use PostgreSQL and import previously saved account stars on first load. Demo stars stay in this browser.
 

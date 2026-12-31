@@ -17,3 +17,10 @@ dist
 /monitoring/.alerting/
 
 /deploy/tls/
+
+# Local performance tests and reports
+/apps/api/performance/
+
+# macOS metadata
+.DS_Store
+/apps/api/.v2/

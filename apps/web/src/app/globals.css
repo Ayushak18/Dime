@@ -1289,3 +1289,20 @@ dialog.order-ticket {
     font-size: 10px;
   }
 }
+
+.history-nav {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.trade-box .history-nav button {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 12px;
+  text-decoration: none;
+}
+.history-nav button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

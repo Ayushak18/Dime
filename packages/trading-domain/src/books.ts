@@ -1,5 +1,5 @@
 import { AccountStore } from "./accounts.js";
-import { triggeredOrders } from "./matching.js";
+import { quoteFills, triggeredOrders } from "./matching.js";
 import { TradingError, type ActiveOrder, type Order } from "./model.js";
 
 type Book = { bids: ActiveOrder[]; asks: ActiveOrder[]; waiting: ActiveOrder[] };
@@ -59,6 +59,28 @@ export class OrderBooks {
   #active = new Map<string, ActiveOrder>();
   #sequence = 0n;
   #version = 0;
+
+  constructor(state?: ReturnType<AccountStore["exportState"]> & { sequence: bigint }) {
+    if (!state) return;
+    const copy = structuredClone(state);
+    this.#accounts = new AccountStore(copy);
+    this.#sequence = copy.sequence;
+    const rows = [...copy.wallets.values()].flatMap((w) => [...w.orders.values()]);
+    let last = 0n;
+    for (const row of rows.sort((a, b) => (a.sequence < b.sequence ? -1 : 1))) {
+      if (this.#active.has(row.orderId) || row.sequence <= last || row.sequence > copy.sequence)
+        throw new Error("Invalid book priority");
+      last = row.sequence;
+      const book = this.#books.get(row.symbol) ?? clone();
+      insert(book, row);
+      this.#books.set(row.symbol, book);
+      this.#active.set(row.orderId, row);
+    }
+  }
+
+  exportState() {
+    return { ...this.#accounts.exportState(), sequence: this.#sequence };
+  }
 
   read(userId: string, symbol: string) {
     return this.#accounts.read(userId, symbol);
@@ -133,7 +155,7 @@ export class OrderBooks {
         insert(book, row);
         edits.set(row.orderId, row);
       }
-      return plan;
+      return { ...plan, sequence: priority };
     }
 
     return {
@@ -143,10 +165,34 @@ export class OrderBooks {
         check();
         return structuredClone(books.get(symbol) ?? this.#books.get(symbol) ?? clone());
       },
+      active(orderId: string) {
+        check();
+        const row = lookup(orderId);
+        return row ? structuredClone(row) : undefined;
+      },
       place(order: Order, quote: number) {
         check();
         if (lookup(order.orderId)) throw new TradingError("IDEMPOTENCY_CONFLICT");
         return execute(order, quote);
+      },
+      tick(symbol: string, price: number) {
+        const book = writable(symbol);
+        const fills = quoteFills([...book.bids, ...book.asks], symbol, price);
+        return fills.map((fill) => {
+          const row = lookup(fill.makerOrderId!);
+          if (!row) throw new Error("Missing tick maker");
+          const leg = accounts.tickFill(row, fill.quantity, price);
+          const rows = queue(book, row);
+          if (rows[0] !== row) throw new Error("Tick order mismatch");
+          const remaining = row.remaining - fill.quantity;
+          const next: ActiveOrder | null = remaining
+            ? { ...row, remaining, status: "PARTIALLY_FILLED" }
+            : null;
+          if (next) rows[0] = next;
+          else rows.shift();
+          edits.set(row.orderId, next);
+          return { maker: structuredClone(row), leg };
+        });
       },
       triggered: (symbol: string, quote: number) => {
         check();

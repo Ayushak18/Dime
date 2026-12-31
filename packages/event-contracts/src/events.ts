@@ -219,3 +219,20 @@ export const ledgerEntry = z
     }
   });
 export type LedgerEntry = z.infer<typeof ledgerEntry>;
+
+// A retry advances the input offset but never repeats financial facts.
+export const ledgerRecord = z.union([
+  ledgerEntry,
+  z
+    .strictObject({
+      version: z.literal(1),
+      type: z.literal("CommandReplay"),
+      command,
+      commandOffset: unsigned,
+      decidedAt: timestamp,
+      originalCommandId: z.uuid(),
+      originalCommandOffset: unsigned,
+    })
+    .refine((row) => BigInt(row.originalCommandOffset) < BigInt(row.commandOffset)),
+]);
+export type LedgerRecord = z.infer<typeof ledgerRecord>;

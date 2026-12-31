@@ -5,7 +5,7 @@ import { settle } from "./settlement.js";
 
 type Credit = Extract<Command, { type: "CreditWallet" }>["payload"];
 type OrderRef = Pick<Order, "userId" | "orderId">;
-type Wallet = {
+export type Wallet = {
   userId: string;
   balanceCents: bigint;
   holdings: Map<string, Position>;
@@ -36,6 +36,15 @@ function applyLeg(wallet: Wallet, order: Order, quantity: number, price: number)
   wallet.balanceCents = result.balanceCents;
   if (result.holding) wallet.holdings.set(order.symbol, result.holding);
   else wallet.holdings.delete(order.symbol);
+  return {
+    orderId: order.orderId,
+    userId: order.userId,
+    side: order.side,
+    symbol: order.symbol,
+    quantity,
+    priceCents: price,
+    holding: result.holding && { ...result.holding },
+  };
 }
 
 // Single writer. Stage only touched wallets and publish together after durable success.
@@ -43,6 +52,46 @@ export class AccountStore {
   #wallets = new Map<string, Wallet>();
   #credits = new Set<string>();
   #revision = 0;
+
+  constructor(state?: { wallets: Map<string, Wallet>; credits: Set<string> }) {
+    if (!state) return;
+    this.#wallets = state.wallets;
+    this.#credits = state.credits;
+    for (const [id, w] of this.#wallets) {
+      if (w.userId !== id || w.balanceCents < 0n || w.balanceCents > maxCents)
+        throw new Error("Invalid wallet");
+      const symbols = new Set(w.holdings.keys());
+      for (const [key, order] of w.orders) {
+        if (
+          order.userId !== id ||
+          key !== order.orderId ||
+          order.remaining < 1 ||
+          order.remaining > order.quantity
+        )
+          throw new Error("Invalid active order");
+        symbols.add(order.symbol);
+      }
+      for (const symbol of symbols) {
+        const v = view(w, symbol);
+        const h = v.position;
+        if (
+          v.availableCents < 0n ||
+          v.availableShares < 0 ||
+          (h &&
+            (!Number.isInteger(h.quantity) ||
+              h.quantity < 1 ||
+              h.quantity > 2147483647 ||
+              h.costBasisCents < BigInt(h.quantity) ||
+              h.costBasisCents > maxCents))
+        )
+          throw new Error("Invalid recovered reservation or position");
+      }
+    }
+  }
+
+  exportState() {
+    return structuredClone({ wallets: this.#wallets, credits: this.#credits });
+  }
 
   read(userId: string, symbol: string) {
     const wallet = this.#wallets.get(userId);
@@ -96,13 +145,16 @@ export class AccountStore {
       // A failed leg must leave even earlier speculative commands intact.
       const touched = new Map([[account.userId, account]]);
       account.orders.delete(order.orderId);
+      const matchedMakers: ActiveOrder[] = [];
+      const legs: ReturnType<typeof applyLeg>[] = [];
       for (const fill of plan.fills) {
-        applyLeg(account, order, fill.quantity, fill.priceCents);
+        legs.push(applyLeg(account, order, fill.quantity, fill.priceCents));
         if (fill.makerOrderId === null) continue;
         const maker = byId.get(fill.makerOrderId);
         if (!maker) throw new Error("Unknown maker");
+        matchedMakers.push(structuredClone(maker));
         const owner = touched.get(maker.userId) ?? copy(maker.userId);
-        applyLeg(owner, maker, fill.quantity, fill.priceCents);
+        legs.push(applyLeg(owner, maker, fill.quantity, fill.priceCents));
         const remaining = maker.remaining - fill.quantity;
         if (remaining) owner.orders.set(maker.orderId, { ...maker, remaining, status: "PARTIALLY_FILLED" });
         else owner.orders.delete(maker.orderId);
@@ -118,7 +170,7 @@ export class AccountStore {
         });
       }
       for (const [id, wallet] of touched) changes.set(id, wallet);
-      return plan;
+      return { ...plan, legs, matchedMakers };
     }
 
     return {
@@ -135,6 +187,25 @@ export class AccountStore {
           orders: wallet?.orders ?? new Map(),
         });
         credits.add(creditId);
+      },
+      tickFill(order: ActiveOrder, quantity: number, price: number) {
+        const wallet = copy(order.userId);
+        const row = wallet.orders.get(order.orderId);
+        if (
+          !row ||
+          row.status === "WAITING" ||
+          row.remaining < quantity ||
+          row.remaining !== order.remaining ||
+          !("limitPriceCents" in row.terms) ||
+          (row.side === "BUY" ? price > row.terms.limitPriceCents : price < row.terms.limitPriceCents)
+        )
+          throw new Error("Invalid tick execution");
+        const leg = applyLeg(wallet, row, quantity, price);
+        const remaining = row.remaining - quantity;
+        if (remaining) wallet.orders.set(row.orderId, { ...row, remaining, status: "PARTIALLY_FILLED" });
+        else wallet.orders.delete(row.orderId);
+        changes.set(row.userId, wallet);
+        return leg;
       },
       place: (order: Order, quote: number, sequence: bigint, makers?: readonly OrderRef[]) =>
         execute(order, quote, sequence, makers),

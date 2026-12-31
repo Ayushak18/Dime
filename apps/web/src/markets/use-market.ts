@@ -1,11 +1,16 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { appendQuotes, type Stock } from "./prices";
 
-export const api =
-  process.env.NEXT_PUBLIC_API_URL ??
-  (process.env.NODE_ENV === "production"
-    ? "/api/v1"
-    : "http://localhost:4000/api/v1");
+export const v2 = process.env.NEXT_PUBLIC_DIME_ENGINE === "v2";
+export const v2Base =
+  process.env.NEXT_PUBLIC_DIME_V2_ORIGIN ?? "http://localhost:4100";
+export const api = v2
+  ? v2Base + "/api/v1"
+  : (process.env.NEXT_PUBLIC_API_URL ??
+    (process.env.NODE_ENV === "production"
+      ? "/api/v1"
+      : "http://localhost:4000/api/v1"));
+export const tradingApi = v2 ? v2Base + "/api/v2" : api;
 export type Account = { id: string; email: string };
 export type Connection =
   "Connecting" | "Live" | "Reconnecting" | "Delayed" | "Offline" | "Feed error";
@@ -72,16 +77,22 @@ export function useMarket(
 
     async function connect() {
       try {
-        const response = await fetch(api + "/stocks/history", {
+        const response = await fetch(tradingApi + "/stocks/history", {
+          credentials: "include",
           signal: AbortSignal.timeout(8000),
         });
+        if (response.status === 401 && v2) {
+          if ((await currentUser())?.id !== account?.id)
+            throw new Unauthorized();
+          return reconnect();
+        }
         if (!response.ok) throw new Error();
         const { data }: { data: Stock[] } = await response.json();
         if (stopped) return;
         if (!data.length) return reconnect("Feed error");
         // Re-fetch on reconnect to recover ticks missed during the disconnect.
         setStocks(data);
-        const endpoint = new URL(api + "/ws", window.location.origin);
+        const endpoint = new URL(tradingApi + "/ws", window.location.origin);
         endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
         const socket = new WebSocket(endpoint);
         ws = socket;
@@ -121,7 +132,11 @@ export function useMarket(
           }
           reconnect();
         };
-      } catch {
+      } catch (error) {
+        if (error instanceof Unauthorized) {
+          if (!stopped) expire();
+          return;
+        }
         reconnect("Feed error");
       }
     }

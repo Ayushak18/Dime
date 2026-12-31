@@ -1,0 +1,27 @@
+{
+  "name": "@dime/execution-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:broker": "npm run build && bash ../command-intake/tests/broker.sh"
+  },
+  "dependencies": {
+    "@dime/event-contracts": "file:../event-contracts",
+    "kafkajs": "2.2.4",
+    "@dime/trading-domain": "file:../trading-domain"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "7.0.2",
+    "@dime/command-intake": "file:../command-intake"
+  }
+}
