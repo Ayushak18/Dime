@@ -67,6 +67,32 @@ jobs:
           npm ci --prefix apps/web
           npm run db:generate --prefix apps/api
 
+      - name: Test V2 contracts, trading domain, Kafka intake and ledger
+        run: |
+          npm ci --prefix packages/event-contracts
+          npm test --prefix packages/event-contracts
+          npm ci --prefix packages/trading-domain
+          npm test --prefix packages/trading-domain
+          npm run test:parity --prefix packages/trading-domain
+          npm ci --prefix packages/command-intake
+          npm test --prefix packages/command-intake
+          npm run test:broker --prefix packages/command-intake
+          npm ci --prefix packages/execution-ledger
+          npm test --prefix packages/execution-ledger
+          npm run test:broker --prefix packages/execution-ledger
+
+      - name: Verify V2 PostgreSQL projection with disposable Kafka and PostgreSQL
+        run: |
+          npm ci --prefix packages/ledger-projection
+          npm test --prefix packages/ledger-projection
+          npm run test:broker --prefix packages/ledger-projection
+
+      - name: Rehearse V2 migration and test authenticated sandbox recovery
+        run: |
+          bash apps/api/v2/rehearsal/run.sh
+          bash apps/api/v2/test.sh
+          bash apps/api/v2/crash/run.sh
+
       - name: Lint and type-check API
         working-directory: apps/api
         run: |
@@ -104,6 +130,9 @@ jobs:
         run: |
           npx playwright install --with-deps --only-shell chromium
           npm run test:e2e
+
+      - name: Exercise the original dashboard against V2 with isolated services
+        run: npm run test:v2:dashboard
 
   # Branch protection expects this exact name. A skipped dependency must also fail it.
   verify:

@@ -3,13 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently -n api,simulator,web,publisher,activity,notifications -c cyan,yellow,green,magenta,blue,white \"npm run dev --prefix apps/api\" \"npm run dev:worker --prefix apps/api\" \"npm run dev --prefix apps/web\" \"npm run dev:publisher --prefix apps/api\" \"npm run dev:consumer --prefix apps/api\" \"npm run dev:notifications --prefix apps/api\"",
+    "dev": "bash apps/api/v2/dev.sh dashboard",
+    "dev:v1": "concurrently -n api,simulator,web,publisher,activity,notifications -c cyan,yellow,green,magenta,blue,white \"npm run dev --prefix apps/api\" \"npm run dev:worker --prefix apps/api\" \"npm run dev --prefix apps/web\" \"npm run dev:publisher --prefix apps/api\" \"npm run dev:consumer --prefix apps/api\" \"npm run dev:notifications --prefix apps/api\"",
     "test": "npm test --prefix apps/api",
     "test:coverage": "npm run test:coverage --prefix apps/api",
     "dev:events": "concurrently -n publisher,activity,notifications \"npm run dev:publisher --prefix apps/api\" \"npm run dev:consumer --prefix apps/api\" \"npm run dev:notifications --prefix apps/api\"",
     "dev:core": "concurrently -n api,simulator,web -c cyan,yellow,green \"npm run dev --prefix apps/api\" \"npm run dev:worker --prefix apps/api\" \"npm run dev --prefix apps/web\"",
     "monitoring": "node monitoring/start.mjs",
-    "bench": "npm run build --prefix apps/api && cd apps/api && node performance/run.mjs"
+    "bench": "npm run build --prefix apps/api && cd apps/api && node performance/run.mjs",
+    "dev:v2": "bash apps/api/v2/dev.sh",
+    "stop:v2": "bash apps/api/v2/dev.sh stop",
+    "test:v2:endurance": "bash apps/api/v2/endurance/run.sh",
+    "test:v2:dashboard": "bash apps/api/v2/dashboard-test/run.sh"
   },
   "license": "ISC",
   "devDependencies": {
