@@ -14,6 +14,16 @@ Early-stage, actively being built. So far:
 
 Signed-in users can place simulated market, limit, stop and stop-limit orders, cancel unfilled shares, view executions and track portfolio P&L. Trading transactions save events in PostgreSQL. A separate publisher forwards them to Kafka.
 
+## Phase 14 · V2 reliability
+
+Order history now supports cursor navigation. See [V2 validation](apps/api/v2/README.md#validation) for repeatable multi-account load, recovery and dashboard tests. The next deployment is planned for [Ubuntu Server on the Dell laptop](deploy/ubuntu-server.md).
+
+## Phase 13 · V2 dashboard
+
+The local dashboard now trades through the [V2 execution engine](apps/api/v2/README.md).
+Login and watchlists are shared with V1. Each user has a separate V2 paper wallet,
+orders and holdings. Production remains on V1.
+
 ## Tech stack
 
 - **API** — Node, Express 5, TypeScript (native ESM), Prisma, PostgreSQL
@@ -43,9 +53,9 @@ cp -n .env.example .env
 cp -n apps/api/.env.example apps/api/.env
 ```
 
-**2. Start PostgreSQL, Redis and Kafka**
+**2. Start PostgreSQL for login and watchlists**
 ```bash
-docker compose up -d --wait
+docker compose up -d --wait postgres
 ```
 
 **3. Install dependencies**
@@ -53,7 +63,6 @@ docker compose up -d --wait
 npm ci
 npm ci --prefix apps/api
 npm ci --prefix apps/web
-npm run kafka:setup --prefix apps/api
 ```
 
 **4. Apply migrations and seed data:**
@@ -65,15 +74,26 @@ npm run db:seed
 cd ../..
 ```
 
-**5. Start all six application processes**
+**5. Start V2 and the dashboard**
+
 ```bash
-# from the repo root
 npm run dev
 ```
 
-API runs on `http://localhost:4000`, web on `http://localhost:3000`.
+Wait for the API on port 4100 and sign in at http://localhost:3000.
+The launcher builds the V2 packages and starts dedicated Kafka and PostgreSQL containers.
+See the [V2 guide](apps/api/v2/README.md) for shutdown and recovery.
 
-The default command includes the simulator, publisher, activity consumer and notification consumer. Each process has a labelled log stream. For debugging, run `npm run dev:core` for just the API, simulator and web app, or `npm run dev:events` for the three Kafka workers. Avoid starting duplicate workers alongside the full command. Restart any older development session to pick up the new scripts.
+**Optional V1 setup**
+
+Stop the current dashboard before switching versions. For the legacy API on port 4000,
+simulator, web app and three Kafka workers, run the following from the root.
+
+```bash
+docker compose up -d --wait
+npm run kafka:setup --prefix apps/api
+npm run dev:v1
+```
 
 ## API tests
 
@@ -212,7 +232,7 @@ Each worker attempts a tick every three seconds. One worker holds a renewable 12
 
 All processes need the same PostgreSQL database and Redis instance. Use a separate Redis instance for each environment because Pub/Sub channels span logical databases. The default `REDIS_URL` is `redis://127.0.0.1:6379`. Redis also stores the shared simulator mode, which defaults to normal if the key is missing.
 
-To try two servers, leave `npm run dev` running and execute `PORT=4001 npm run dev --prefix apps/api` in another terminal. Connect authenticated WebSocket clients to ports 4000 and 4001 and subscribe to the same symbols. Compare their prices and timestamps. Run `npm run dev:worker --prefix apps/api` separately only for a standby or when starting processes individually.
+To try two servers, leave `npm run dev:v1` running and execute `PORT=4001 npm run dev --prefix apps/api` in another terminal. Connect authenticated WebSocket clients to ports 4000 and 4001 and subscribe to the same symbols. Compare their prices and timestamps. Run `npm run dev:worker --prefix apps/api` separately only for a standby or when starting processes individually.
 
 Redis must be available at startup. During a Redis outage, workers cannot renew their leases and mode requests return HTTP 503. The dashboard marks quiet feeds as delayed. A restored subscription closes affected sockets with code 1012 so the browser reloads recent history and subscribes again. Pub/Sub has no replay. A committed price can miss publication if the worker exits between the two operations. PostgreSQL retains that price for the next history load.
 
@@ -367,7 +387,7 @@ Malformed records are saved with their original bytes and Kafka position for inv
 
 ### Phase 10.4 — Trade notifications
 
-The root `npm run dev` includes all three Kafka workers. To start only the workers, use `npm run dev:events`.
+The root `npm run dev:v1` includes all three Kafka workers. To start only the workers, use `npm run dev:events`.
 
 If the publisher and activity consumer are already running, add just `npm run dev:notifications --prefix apps/api`. The compiled worker runs with `npm run start:notifications --prefix apps/api` after building the API.
 
@@ -403,7 +423,7 @@ npm run kafka:ops --prefix apps/api -- cleanup
 
 The API, simulator, publisher and both consumers write Pino JSON to stdout. Each record includes a UTC timestamp, level, service, process ID and event name (`msg`). The root development command also prefixes each line with a process label. Run a compiled entry point directly for plain JSON. The Next.js dashboard and administrative CLI keep their normal output.
 
-By default, logs include request summaries, worker startup and failures. Enable detailed delivery and simulator logs temporarily with `LOG_LEVEL=debug npm run dev` or set `LOG_LEVEL` in `apps/api/.env` and restart. The test default is `silent`.
+By default, logs include request summaries, worker startup and failures. Enable detailed delivery and simulator logs temporarily with `LOG_LEVEL=debug npm run dev:v1` or set `LOG_LEVEL` in `apps/api/.env` and restart. The test default is `silent`.
 
 1. Run `curl -i http://localhost:4000/api/v1/health`. Match the response's `X-Request-Id` to `requestId` in `http.completed`. The API generates this ID for each request.
 2. For a successful order, use the request log's `orderId` to find `outbox.sent` at debug level. One order can generate multiple event IDs.
@@ -432,7 +452,7 @@ The simulator refreshes a Redis marker when the active lease owner publishes quo
 
 ### Phase 11.3 — Prometheus metrics
 
-Start Dime with `npm run dev` after the normal setup. On Docker Desktop, start the optional monitoring container from the repository root.
+Start Dime with `npm run dev:v1` after the normal setup. On Docker Desktop, start the optional monitoring container from the repository root.
 
 ```bash
 docker compose up -d prometheus
@@ -472,7 +492,7 @@ After the normal Docker Desktop setup, run these commands from the repository ro
 
 ```bash
 npm run monitoring
-npm run dev
+npm run dev:v1
 ```
 
 Open [Dime in Grafana](http://127.0.0.1:3001/d/dime-overview) as `admin`. Get the initial password locally with `cat monitoring/.grafana-password`. Keep this ignored file private. Grafana stores the account in its Docker volume, so replacing the file won't reset an existing account.
@@ -513,9 +533,9 @@ Stopping Dime while monitoring runs can trigger alerts. To pause Dime rules, emp
 
 See the [isolated benchmark guide](apps/api/performance/README.md) and [local results](apps/api/performance/REPORT.md). Both profiles exercise sudden connection bursts and can fail the reliability threshold.
 
-## Cloud staging
+## Staging
 
-Follow the [isolated HTTPS deployment guide](deploy/README.md) before public access. Further load testing is planned for cloud staging.
+Follow the [isolated HTTPS deployment guide](deploy/README.md) before public access. The next staging target is the [Dell laptop running Ubuntu Server](deploy/ubuntu-server.md).
 
 ## License
 
