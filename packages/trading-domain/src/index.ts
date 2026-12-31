@@ -11,3 +11,4 @@ export {
   type Side,
 } from "./model.js";
 export { AccountStore } from "./accounts.js";
+export { OrderBooks } from "./books.js";
