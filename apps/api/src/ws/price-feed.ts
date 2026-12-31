@@ -56,7 +56,11 @@ function updateSubscriptions(socket: WebSocket, client: Client, text: string) {
   send(socket, { type: "subscriptions", symbols: [...next] });
 }
 
-export function attachPriceFeed(server: Server) {
+export function attachPriceFeed(
+  server: Server,
+  path = "/api/v1/ws",
+  allowedOrigin = process.env.WEB_ORIGIN ?? "http://localhost:3000",
+) {
   const feed = new WebSocketServer({
     noServer: true,
     maxPayload: 4096,
@@ -67,12 +71,9 @@ export function attachPriceFeed(server: Server) {
   function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
     const reject = (status: string) =>
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
-    if (request.url !== "/api/v1/ws") return reject("404 Not Found");
+    if (request.url !== path) return reject("404 Not Found");
     const { origin, cookie } = request.headers;
-    if (
-      origin !== undefined &&
-      origin !== (process.env.WEB_ORIGIN ?? "http://localhost:3000")
-    ) {
+    if (origin !== undefined && origin !== allowedOrigin) {
       return reject("403 Forbidden");
     }
 

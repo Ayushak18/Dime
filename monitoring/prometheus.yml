@@ -15,3 +15,7 @@ scrape_configs:
         labels: { service: activity }
       - targets: ["host.docker.internal:9404"]
         labels: { service: notifications }
+  - job_name: dime-v2-sandbox
+    static_configs:
+      - targets: ["host.docker.internal:9412"]
+        labels: { service: execution }
