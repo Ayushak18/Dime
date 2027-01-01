@@ -4,7 +4,7 @@ import { OrderBooks, TradingError } from "@dime/trading-domain";
 import type { Producer } from "kafkajs";
 import { decide, rejection, type Quote } from "./decision.js";
 
-import { saveSnapshot } from "./recovery.js";
+import { writeCheckpoint } from "./checkpoint.js";
 import { identify, type State, type Identity } from "./state.js";
 export const groupId = "dime.execution.v1";
 export class SplitBatch extends Error {}
@@ -22,9 +22,9 @@ export class LedgerEngine {
   exportState(): State {
     return structuredClone(this.#checkpointState());
   }
-  // saveSnapshot serializes synchronously before yielding. Never expose live maps.
+  // The book is copied at capture time. Quotes are replaced on commit.
   async persist(dir: string, source: string) {
-    if (this.#last >= 0n) await saveSnapshot(dir, source, this.#checkpointState());
+    if (this.#last >= 0n) await writeCheckpoint(dir, source, this.#checkpointState());
   }
   indexSizes() {
     return {

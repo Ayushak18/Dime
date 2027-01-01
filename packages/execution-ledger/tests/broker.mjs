@@ -1,3 +1,6 @@
+import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
@@ -7,7 +10,9 @@ import { topics, ledgerRecord } from "@dime/event-contracts";
 import { startWorker, startFreshWorker } from "../dist/index.js";
 import { LedgerEngine, groupId } from "../dist/engine.js";
 
-test("transactional ledger and consumer offset advance together", { timeout: 60000 }, async () => {
+test("transactional ledger and consumer offset advance together", { timeout: 60000 }, async (t) => {
+  const snapshotDir = await mkdtemp(join(tmpdir(), "dime-background-"));
+  t.after(() => rm(snapshotDir, { recursive: true, force: true }));
   const kafka = new kafkaJS.Kafka({
     clientId: "ledger-test",
     brokers: ["127.0.0.1:19095"],
@@ -44,7 +49,11 @@ test("transactional ledger and consumer offset advance together", { timeout: 600
     }
     const offset = async () =>
       (await admin.fetchOffsets({ groupId, topics: [topics.commands] }))[0].partitions[0].offset;
-    const worker = await startFreshWorker(kafka, 60000);
+    const worker = await startWorker(kafka, 60000, {
+      lineage: "integration",
+      snapshotDir,
+      checkpointEvery: 1,
+    });
     try {
       for (let i = 0; i < 200 && !worker.fault && (await offset()) !== "4"; i++) await wait(100);
       if (worker.fault) throw worker.fault;
@@ -53,6 +62,7 @@ test("transactional ledger and consumer offset advance together", { timeout: 600
     } finally {
       await worker.close();
     }
+    assert.ok((await readdir(snapshotDir)).some((name) => name.endsWith(".snapshot")));
     await assert.rejects(startFreshWorker(kafka, 60000), /recovery/);
 
     const restored = await startWorker(kafka, 60000, { lineage: "integration" });
