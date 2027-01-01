@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, cp, symlink, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, cp, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,9 +91,41 @@ test("original dashboard trades through the V2 ledger", { timeout: 150000 }, asy
     if (r.status() >= 400) console.log(r.status(), new URL(r.url()).pathname);
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await page.goto(origin);
-  await button("Sign in").click();
-  await button("Create an account").click();
+  // Hold scripts to exercise the server-rendered page before React hydrates.
+  const ready = Promise.withResolvers();
+  const holdScripts = async route => {
+    if (route.request().resourceType() === "script") await ready.promise;
+    await route.continue();
+  };
+  const trace = page.context().tracing;
+  await trace.start({ screenshots: true, snapshots: true });
+  try {
+    await page.route("**/*", holdScripts);
+    try {
+      await page.goto(origin, { waitUntil: "commit" });
+      await expect(button("Sign in")).toBeDisabled();
+    } finally {
+      ready.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await expect(button("Sign in")).toBeEnabled({ timeout: 20000 });
+    await button("Sign in").click();
+    const dialog = page.getByRole("dialog", { name: "Sign in to Dime" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Create an account" }).click();
+    await expect(page.getByRole("dialog", { name: "Create your account" })).toBeVisible();
+  } catch (error) {
+    const dir = process.env.DIME_DIAGNOSTICS ?? await mkdtemp(join(tmpdir(), "dime-signin-"));
+    await mkdir(dir, { recursive: true });
+    console.error("Sign-in diagnostics", dir, errors);
+    await Promise.allSettled([
+      page.screenshot({ path: join(dir, "signin.png") }),
+      trace.stop({ path: join(dir, "signin.zip") }),
+    ]);
+    throw error;
+  }
+  // Stop recording before entering credentials or receiving session cookies.
+  await trace.stop();
   await page.getByLabel("Email").fill("dashboard@example.test");
   await page.getByLabel("Password").fill("test-passphrase-2027");
   await button("Create account").click();

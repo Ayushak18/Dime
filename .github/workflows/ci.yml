@@ -132,7 +132,18 @@ jobs:
           npm run test:e2e
 
       - name: Exercise the original dashboard against V2 with isolated services
+        env:
+          DIME_DIAGNOSTICS: ${{ runner.temp }}/dime-signin
         run: npm run test:v2:dashboard
+
+      - name: Save V2 sign-in diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: v2-signin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dime-signin
+          if-no-files-found: ignore
+          retention-days: 3
 
   # Branch protection expects this exact name. A skipped dependency must also fail it.
   verify:
