@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { NotificationBell, useNotifications } from "../trading/notifications";
 import { usePortfolio } from "../trading/account";
 import { X } from "lucide-react";
@@ -13,6 +19,11 @@ import {
   v2,
   type Account,
 } from "../markets/use-market";
+
+// Keep the server-rendered sign-in button disabled until React can handle clicks.
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
 
 function LiveDashboard({
   user,
@@ -69,6 +80,7 @@ export default function Home() {
   const [signup, setSignup] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const hydrated = useSyncExternalStore(subscribe, clientReady, serverReady);
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -96,6 +108,7 @@ export default function Home() {
         accountControl={
           <button
             className="signin"
+            disabled={!hydrated}
             onClick={() => {
               setError("");
               dialog.current?.showModal();
