@@ -284,3 +284,27 @@ test("snapshot rotation retains three per source, legacy files and a valid fallb
   await writeFile(join(dir, names.at(-1)), "corrupt");
   assert.equal((await loadSnapshot(dir, "first", 6n)).last, 5n);
 });
+
+test("background checkpoint excludes later commits and reports disk errors", async (t) => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { loadSnapshot } = await import("../dist/index.js");
+  const dir = await mkdtemp(join(tmpdir(), "dime-boundary-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { engine, submit } = setup();
+  await submit(credit());
+  await submit(quote());
+  await submit(buy("early"));
+  await submit(buy("early"));
+  const boundary = engine.exportState();
+  const saved = engine.persist(dir, "test");
+  await submit(buy("late"));
+  await saved;
+  assert.deepEqual(await loadSnapshot(dir, "test", 4n), boundary);
+  assert.equal(engine.read("buyer", "AAPL").balanceCents, 800n);
+  const file = join(dir, "blocked");
+  await writeFile(file, "");
+  await assert.rejects(engine.persist(file, "test"), /EEXIST|ENOTDIR/);
+  assert.deepEqual(await loadSnapshot(dir, "test", 4n), boundary);
+});
