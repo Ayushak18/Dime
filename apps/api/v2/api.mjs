@@ -33,6 +33,7 @@ export function createV2({ pool, intake, origin, healthy, metrics, notify }) {
     }
   }
   app.disable("x-powered-by");
+  app.get("/api/v2/ready", (_req, res) => res.sendStatus(healthy() ? 200 : 503));
   app.use(cors({ origin, credentials: true }), express.json({ limit: "8kb" }), cookieParser());
   app.use("/api/v1", (req, res, next) => {
     if (req.method !== "GET" && req.get("origin") !== origin) return res.sendStatus(403);

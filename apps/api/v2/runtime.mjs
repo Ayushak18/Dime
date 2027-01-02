@@ -17,6 +17,7 @@ export async function startSandbox({
   lineage,
   origin,
   port = 4100,
+  host = "127.0.0.1",
   monitor = true,
 }) {
   const cleanup = [];
@@ -136,7 +137,7 @@ export async function startSandbox({
       const exporter = startMetrics(registry, 9412, refresh);
       cleanup.push(() => exporter?.close());
     }
-    const server = app.listen(port, "127.0.0.1");
+    const server = app.listen(port, host);
     await once(server, "listening");
     cleanup.push(() => new Promise((resolve) => server.close(resolve)));
     feed = attachPriceFeed(server, "/api/v2/ws", origin);

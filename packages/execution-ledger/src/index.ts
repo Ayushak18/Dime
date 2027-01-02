@@ -47,13 +47,30 @@ export async function startFreshWorker(
     fills = 0,
     rejections = 0,
     replays = 0;
+  let writing: Promise<void> | undefined;
+  function scheduleCheckpoint() {
+    if (!recovery?.snapshotDir || !engine || engine.halted || writing || decisions === lastSnapshot) return;
+    const boundary = decisions;
+    const started = performance.now();
+    writing = engine
+      .persist(recovery.snapshotDir, source)
+      .then(() => {
+        checkpointMs = performance.now() - started;
+        lastSnapshot = boundary;
+      })
+      .catch(fail)
+      .finally(() => {
+        writing = undefined;
+      });
+  }
   async function checkpoint() {
-    if (recovery?.snapshotDir && engine && !engine.halted) {
-      const started = performance.now();
-      await engine.persist(recovery.snapshotDir, source);
-      checkpointMs = performance.now() - started;
-      lastSnapshot = decisions;
+    const target = decisions;
+    if (writing) await writing;
+    if (!fault && lastSnapshot < target) {
+      scheduleCheckpoint();
+      await writing;
     }
+    if (fault) throw fault;
   }
   let stopped = false;
   let fault: unknown;
@@ -76,6 +93,7 @@ export async function startFreshWorker(
       await consumer.disconnect();
       if (!fault) await checkpoint();
     } finally {
+      await writing;
       await producer.disconnect();
     }
   }
@@ -161,7 +179,7 @@ export async function startFreshWorker(
             lastOffset = batch.messages[i - 1].offset;
             resolveOffset(lastOffset);
             await heartbeat();
-            if (decisions - lastSnapshot >= (recovery?.checkpointEvery ?? 10000)) await checkpoint();
+            if (decisions - lastSnapshot >= (recovery?.checkpointEvery ?? 10000)) scheduleCheckpoint();
           }
         } catch (error) {
           fail(error);
@@ -178,6 +196,8 @@ export async function startFreshWorker(
       metrics: () => ({
         ...engine.indexSizes(),
         checkpointMs,
+        checkpoint_active: Number(Boolean(writing)),
+        checkpoint_decisions: lastSnapshot,
         decisions,
         transactions,
         commitMs,

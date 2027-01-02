@@ -11,8 +11,13 @@ apps/api/src/generated
 !apps/web/postcss.config.mjs
 !apps/web/public/**
 !apps/web/src/**
+!apps/api/v2/*.mjs
+!packages/*/package*.json
+!packages/*/tsconfig.json
+!packages/*/src/**
 **/.env*
 **/node_modules
 **/.next
 **/.logs
 **/dist
+!packages/ledger-projection/schema.sql
