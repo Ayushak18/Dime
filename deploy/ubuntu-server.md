@@ -15,4 +15,5 @@ The next deployment target is the existing Dell laptop with an i5-7200U, 12 GB R
 
 - Start with smoke orders. Run 50, 100 and 250 orders/sec in separate trials with the same account rotation and polling cadence. Use an authenticated external load generator designed for this private staging host. The Phase 14 harness starts its own disposable local services.
 - At each level record attempts, admissions, distinct confirmed trades, 429s, transport failures, p95/p99, CPU, memory, swap, HDD latency, disk growth and Kafka lag. Stop on inconsistent balances, sustained backlog, overheating or low disk space.
-- Repeat the 15-minute target and longer stability run. Repeat recovery under load. Review the results before adding hardware or exposing any service. A single laptop remains a single point of failure.
+- After the shorter trials pass, repeat the Mac baseline on the Dell with 1,000 paper accounts at 250 orders/sec for 15 minutes. Verify 225,000 distinct trades, zero failed submissions and no cash or holdings discrepancies. Test recovery under load and check for duplicate reservations.
+- Defer the 60-minute run until the Dell results have been reviewed. At 250 orders/sec this adds 900,000 orders. Check disk headroom, memory growth, snapshot time and thermal stability first. A single laptop remains a single point of failure.
